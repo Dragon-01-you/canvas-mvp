@@ -1,0 +1,6 @@
+mcp-canvas-app/node_modules/
+.scratch/
+*.tmp-*
+*.conflict.canvas
+.DS_Store
+Thumbs.db

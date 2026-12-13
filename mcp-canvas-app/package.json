@@ -1,0 +1,20 @@
+﻿{
+  "name": "canvas-mvp-mcp-app",
+  "version": "1.2.0",
+  "description": "Local JSON Canvas MCP server and Antigravity right aux_pane MCP App workbench",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/smoke.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}
+

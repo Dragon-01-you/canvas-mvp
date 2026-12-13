@@ -1,0 +1,213 @@
+/* ============================================================
+   教学工作画布 · UI 审查增量补丁（2026-12-12）
+   用法：整段追加到 mcp-canvas-app/src/styles.css 末尾即可生效
+   （变量块与选择器均靠层叠顺序覆盖旧规则，无需删改旧代码）。
+   红线自检：零外链 / 不改 HTML 与 ID / 磨砂仍仅 2 处 /
+   日夜文字对比度 >= 4.5:1 / 420px 零折行 / 远景反比缩放。
+   ============================================================ */
+
+/* —— 1. 变量总表（替换旧 :root 与 dark 块的同名变量） —— */
+
+:root {
+  --paper: #f6f4f1;
+  --paper-card: #ffffff;
+  --paper-soft: #fbfaf8;
+  --ink: #1b1a18;
+  --ink-2: #57534d;
+  --ink-3: #6f6a62;
+  --line: rgba(27, 26, 24, 0.14);
+  --line-strong: rgba(27, 26, 24, 0.26);
+  /* 分组框专用描边：实色、对纸底 3.37:1，容器必须比卡片边更可读 */
+  --line-frame: #8a857d;
+  --accent: #e8540f;
+  --accent-ink: #b83c07;
+  --shadow-sm: 0 1px 2px rgba(27, 26, 24, 0.05), 0 2px 6px rgba(27, 26, 24, 0.04);
+  --shadow-md: 0 2px 4px rgba(27, 26, 24, 0.06), 0 10px 22px rgba(27, 26, 24, 0.08);
+  --radius: 10px;
+  /* 去掉永远加载不到的 Inter，Windows 落 Segoe UI + 微软雅黑 */
+  --font: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Courier New", monospace;
+  /* 动效两曲线与频率闸门（canvas-craft / 12-11 速查规范） */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-fast: 120ms;
+  --dur-pop: 180ms;
+}
+
+html[data-theme="dark"] {
+  --paper: #0a0a0a;
+  --paper-card: #141414;
+  --paper-soft: #191919;
+  --ink: #f2f0ec;
+  --ink-2: #b8b3aa;
+  --ink-3: #9c968d;
+  --line: rgba(242, 240, 236, 0.16);
+  --line-strong: rgba(242, 240, 236, 0.3);
+  /* 夜间分组框描边：对炭黑 3.48:1 */
+  --line-frame: #6b665e;
+  --accent: #ff6b35;
+  --accent-ink: #ff8a5c;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.55), 0 14px 28px rgba(0, 0, 0, 0.5);
+}
+
+/* —— 2. 标题层级：分区 > 卡片 > 正文 > 元信息 —— */
+
+/* 分区标签升为容器级：更重、更疏、纯墨色，压住框内卡片标题 */
+.group-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ink);
+}
+
+.node-title { font-size: 14px; font-weight: 600; }
+
+/* 正文摘录回到规格书的 4–5 行上限 */
+.node-body { -webkit-line-clamp: 5; }
+
+/* 技术元信息走等宽，与粗黑主标形成编辑式反差 */
+.node-foot,
+.hud-readout,
+.canvas-meta,
+.frame-count,
+.editor-meta,
+.metric-code,
+.alert-code { font-family: var(--font-mono); }
+
+/* 分组框描边改用容器级实色，近景也一眼能认出“这是一区” */
+.node-group { border-color: var(--line-frame); }
+
+/* —— 3. 呼吸感：拆掉侦探抽屉的“盒中盒中盒” —— */
+
+.metric-list { gap: 0 14px; }
+.metric-row {
+  padding: 6px 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 追问/红线改编辑式边注：一条竖发丝线代替整只灰盒 */
+.alert-row,
+.question-row {
+  padding: 2px 0 2px 10px;
+  background: transparent;
+  border: none;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0;
+}
+
+/* 目录浮层按内容收高，不再留半屏空磨砂 */
+.frame-drawer {
+  bottom: auto;
+  max-height: calc(100% - 130px);
+}
+
+/* 实现说明文案漏进生产界面，属噪音，视觉层直接隐藏 */
+.drawer-note { display: none; }
+
+/* —— 4. 窄栏硬化（420px 零折行零溢出） —— */
+
+.hud-pill:disabled {
+  opacity: 1;
+  color: var(--ink-3);
+  background: transparent;
+  border-color: var(--line);
+}
+
+.param-pop { max-width: calc(100vw - 24px); }
+
+@media (max-width: 460px) {
+  .hud-right { max-width: calc(100% - 40px); }
+  .hud-pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* 窄栏下两只抽屉不可能并排：侦探打开时目录让位（纯 CSS 互斥） */
+@media (max-width: 560px) {
+  .app:has(#detective-drawer:not([hidden])) #frame-drawer { display: none; }
+}
+
+/* —— 5. 远景 .zoom-far：主线、分区、焦点必须留在屏幕上 —— */
+
+/* 连线反比缩放：屏幕线宽恒定约 1.6px / 1.2px，箭头随线宽同步放大 */
+.zoom-far .edge { stroke-width: clamp(1.25px, calc(1.6px / var(--scale, 1)), 8px); }
+.zoom-far .edge-curve { stroke-width: clamp(1px, calc(1.2px / var(--scale, 1)), 6px); }
+
+/* 分组框线反比缩放：屏幕恒约 1.2px，分区格局不再消失 */
+.zoom-far .node-group {
+  border-width: clamp(1px, calc(1.2px / var(--scale, 1)), 6px);
+  border-color: var(--line-frame);
+}
+
+/* 分区标签屏幕字号抬到约 12.8px 并加粗 */
+.zoom-far .group-label {
+  font-size: clamp(16px, calc(13px / var(--scale, 1)), 64px);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* 卡片标题上限放宽到 64px 画布像素（0.2 缩放时屏幕约 12.8px） */
+.zoom-far .node-card .node-title {
+  font-size: clamp(15px, calc(13px / var(--scale, 1)), 64px);
+}
+
+/* 状态点反比缩放：焦点橙点远景仍约 5px 屏幕像素 */
+.zoom-far .dot {
+  width: clamp(6px, calc(7px / var(--scale, 1)), 26px);
+  height: clamp(6px, calc(7px / var(--scale, 1)), 26px);
+  margin-top: clamp(5px, calc(6px / var(--scale, 1)), 22px);
+}
+
+/* 全布唯一焦点：远景给焦点卡一圈反比橙描边，一眼锁定 */
+.zoom-far .node-card:has(.dot-focus) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 clamp(1px, calc(1.5px / var(--scale, 1)), 6px) var(--accent);
+}
+
+/* 选中描边反比缩放，远景不再细到看不见 */
+.zoom-far .node-card.selected,
+.zoom-far .node-group.selected {
+  outline-width: clamp(1.5px, calc(2px / var(--scale, 1)), 8px);
+}
+
+/* 远景砍掉悬停微抬与端口：高频动作零动画，也省合成开销 */
+.zoom-far .node-card { transition: none; }
+.zoom-far .node-card:hover {
+  transform: none;
+  box-shadow: var(--shadow-sm);
+  border-color: var(--line);
+}
+.zoom-far .port { display: none; }
+
+/* —— 6. 动效纪律与键盘可达 —— */
+
+.node-card {
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.viewport:focus-visible { outline-offset: -2px; }
+
+.hint { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* —— 7. 补遗（16:9 横屏复测追加）：侦探抽屉也按内容收高 —— */
+/* 1280×720 实测：高度 319px（原拉满约 590px），不再留半屏空白 */
+.detective-drawer {
+  bottom: auto;
+  max-height: calc(100% - 130px);
+}

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "nodesMeta": {
+    "697e0a84a012ed74": {
+      "role": "card"
+    },
+    "350e047cc392e18c": {
+      "role": "card"
+    },
+    "9c46942c91b73847": {
+      "role": "card"
+    },
+    "f4ccc6e820660492": {
+      "role": "card"
+    },
+    "a12982d66bcd6ed3": {
+      "role": "card"
+    },
+    "d90dcaccfeb8bb75": {
+      "role": "card"
+    },
+    "7fed67f25588c887": {
+      "role": "card"
+    }
+  },
+  "edgesMeta": {
+    "b8f6d55fbb26143a": {
+      "route": "ortho"
+    },
+    "ba055d9290e3298a": {
+      "route": "ortho"
+    },
+    "b74dc5ffa94e8094": {
+      "route": "ortho"
+    },
+    "84f56a125d7c2617": {
+      "route": "ortho"
+    },
+    "29c8eb8c8504acb0": {
+      "route": "ortho"
+    },
+    "1b61440d26350b0e": {
+      "route": "ortho"
+    }
+  },
+  "annotations": []
+}

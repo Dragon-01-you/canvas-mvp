@@ -1,0 +1,1237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Canvas MVP · 6分区真题工作画布与只读暗线侦探</title>
+  <style>
+    :root {
+      --bg: #F6F4F1;
+      --dot: rgba(20, 18, 15, 0.14);
+      --grid-line: rgba(20, 18, 15, 0.055);
+      --surface: #FFFFFF;
+      --surface-2: #EFEBE6;
+      --glass: rgba(255, 255, 255, 0.78);
+      --group-bg: rgba(255, 255, 255, 0.52);
+      --line: rgba(20, 18, 15, 0.11);
+      --line-strong: rgba(20, 18, 15, 0.24);
+      --edge: rgba(20, 18, 15, 0.42);
+      --text: #14120F;
+      --text-2: #5E5852;
+      --text-3: #8C857D;
+      --accent: #E8540F;
+      --accent-soft: rgba(232, 84, 15, 0.10);
+      --red: #C62828;
+      --red-soft: rgba(198, 40, 40, 0.08);
+      --purple: #6D28D9;
+      --purple-soft: rgba(109, 40, 217, 0.08);
+      --green: #15803D;
+      --green-soft: rgba(21, 128, 61, 0.08);
+      --shadow: 0 2px 6px rgba(0, 0, 0, .04), 0 12px 28px -12px rgba(0, 0, 0, .14);
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --font-sans: -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Consolas, monospace;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0A0A0A;
+      --dot: rgba(255, 255, 255, 0.14);
+      --grid-line: rgba(255, 255, 255, 0.055);
+      --surface: #121212;
+      --surface-2: #1B1B1B;
+      --glass: rgba(20, 20, 20, 0.76);
+      --group-bg: rgba(255, 255, 255, 0.03);
+      --line: rgba(255, 255, 255, 0.12);
+      --line-strong: rgba(255, 255, 255, 0.28);
+      --edge: rgba(255, 255, 255, 0.44);
+      --text: #F5F5F5;
+      --text-2: #A6A6A6;
+      --text-3: #6E6E6E;
+      --accent: #FF6B35;
+      --accent-soft: rgba(255, 107, 53, 0.14);
+      --red: #F87171;
+      --red-soft: rgba(248, 113, 113, 0.12);
+      --purple: #A78BFA;
+      --purple-soft: rgba(167, 139, 250, 0.12);
+      --green: #4ADE80;
+      --green-soft: rgba(74, 222, 128, 0.12);
+      --shadow: 0 2px 8px rgba(0, 0, 0, .45), 0 14px 32px -12px rgba(0, 0, 0, .70);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text); font-family: var(--font-sans);
+      font-size: 14px; -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Floating Frosted Toolbar (Allowed Control Layer) */
+    #toolbar {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 60;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      flex-wrap: wrap; pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      background: var(--glass);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid var(--line);
+      border-radius: 999px; padding: 5px 10px;
+      box-shadow: var(--shadow);
+    }
+    .brand {
+      font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em;
+      color: var(--text-2); padding: 0 6px; white-space: nowrap;
+    }
+    .brand strong { color: var(--text); font-weight: 700; }
+    .btn {
+      appearance: none; border: 1px solid var(--line); background: var(--surface);
+      color: var(--text); font-family: var(--font-sans); font-size: 12px; font-weight: 500;
+      padding: 5px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+      transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 110ms var(--ease-out);
+    }
+    .btn:hover { background: var(--surface-2); border-color: var(--line-strong); }
+    .btn:active { transform: scale(.97); }
+    .btn--accent {
+      border-color: var(--accent); color: var(--accent); background: var(--accent-soft);
+    }
+    .btn--active {
+      background: var(--accent); color: #FFFFFF; border-color: var(--accent);
+    }
+    .zoom-readout {
+      font-family: var(--font-mono); font-size: 12px; color: var(--text-2);
+      min-width: 44px; text-align: center;
+    }
+
+    /* Viewport & 3 Background Patterns */
+    #viewport {
+      position: fixed; inset: 0; overflow: hidden; cursor: grab;
+    }
+    #viewport.panning { cursor: grabbing; }
+    #viewport[data-bg="dots"] {
+      background-image: radial-gradient(var(--dot) 1.25px, transparent 1.25px);
+      background-size: 24px 24px;
+    }
+    #viewport[data-bg="grid"] {
+      background-image:
+        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+    #viewport[data-bg="plain"] {
+      background-image: none;
+    }
+
+    #world {
+      position: absolute; top: 0; left: 0; transform-origin: 0 0;
+    }
+    #edges-layer {
+      position: absolute; top: -2000px; left: -2000px; width: 10000px; height: 10000px;
+      pointer-events: none; overflow: visible;
+    }
+
+    /* Zone Groups */
+    .group-node {
+      position: absolute; border-radius: 16px;
+      border: 1px dashed var(--line-strong);
+      background: var(--group-bg); pointer-events: auto;
+    }
+    .group-label {
+      position: absolute; top: -26px; left: 4px;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+      color: var(--text-2); letter-spacing: .04em; white-space: nowrap;
+      pointer-events: none;
+    }
+
+    /* Content Cards (Clean, Quiet, High-Contrast Paper Surface — NO muddy glass!) */
+    .card-node {
+      position: absolute; border-radius: 12px;
+      background: var(--surface); border: 1px solid var(--line);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.03), 0 6px 16px -8px rgba(0,0,0,0.08);
+      padding: 14px 16px; cursor: grab; overflow: hidden;
+      display: flex; flex-direction: column; gap: 6px;
+      transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+      user-select: none;
+    }
+    .card-node:hover { border-color: var(--line-strong); }
+    .card-node.dragging { cursor: grabbing; box-shadow: var(--shadow); z-index: 40; }
+    .card-node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .card-node.connect-source { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+    /* Semantic Card Accents */
+    .card-node[data-color="#E8540F"] {
+      border-color: var(--accent);
+      background: var(--glass);
+      backdrop-filter: blur(12px) saturate(135%);
+      -webkit-backdrop-filter: blur(12px) saturate(135%);
+    }
+    .card-node[data-color="1"] { border-left: 3px solid var(--red); background: color-mix(in srgb, var(--surface) 92%, var(--red)); }
+    .card-node[data-color="6"] { border-left: 3px solid var(--purple); background: color-mix(in srgb, var(--surface) 92%, var(--purple)); }
+    .card-node[data-color="4"] { border-left: 3px solid var(--green); background: color-mix(in srgb, var(--surface) 92%, var(--green)); }
+
+    .card-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-3);
+    }
+    .card-badge {
+      padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600;
+      background: var(--surface-2); color: var(--text-2);
+    }
+    .card-node[data-color="#E8540F"] .card-badge { background: var(--accent-soft); color: var(--accent); }
+    .card-node[data-color="1"] .card-badge { background: var(--red-soft); color: var(--red); }
+    .card-node[data-color="6"] .card-badge { background: var(--purple-soft); color: var(--purple); }
+    .card-node[data-color="4"] .card-badge { background: var(--green-soft); color: var(--green); }
+
+    .card-title {
+      font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.4;
+      word-break: break-word;
+    }
+    .card-body {
+      font-size: 13px; color: var(--text-2); line-height: 1.6;
+      white-space: pre-wrap; word-break: break-word; overflow-y: auto; flex: 1;
+    }
+
+    /* Edge Labels */
+    .edge-label-pill {
+      position: absolute; transform: translate(-50%, -50%);
+      padding: 2px 8px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--line);
+      font-size: 12px; color: var(--text-2); white-space: nowrap;
+      pointer-events: auto; cursor: pointer;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+    .edge-label-pill:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Bottom-Right Floating Frosted Silent Detective Pill */
+    #detective-pill {
+      position: fixed; bottom: 16px; right: 16px; z-index: 65;
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 999px;
+      background: var(--glass);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid var(--line); box-shadow: var(--shadow);
+      cursor: pointer; font-size: 12px; color: var(--text);
+      transition: border-color 140ms var(--ease-out), transform 120ms var(--ease-out);
+    }
+    #detective-pill:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 999px; background: var(--green);
+      flex-shrink: 0;
+    }
+    .status-dot.warn { background: var(--accent); }
+
+    /* Bottom-Left Hint Pill */
+    #hint-pill {
+      position: fixed; bottom: 16px; left: 16px; z-index: 55;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--glass);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--line);
+      font-size: 12px; color: var(--text-2);
+      pointer-events: none;
+    }
+
+    /* Modals & Drawers */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 90;
+      background: rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(4px);
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: 100%; max-width: 620px; max-height: 90vh; overflow-y: auto;
+      background: var(--surface); border: 1px solid var(--line-strong);
+      border-radius: 16px; box-shadow: var(--shadow);
+      padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding-bottom: 10px; border-bottom: 1px solid var(--line);
+    }
+    .modal-title { font-size: 15px; font-weight: 700; color: var(--text); }
+    .field-label { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 4px; display: block; }
+    textarea.editor-area, input.editor-input {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--line-strong); background: var(--bg);
+      color: var(--text); font-family: var(--font-sans); font-size: 14px; line-height: 1.65;
+      resize: vertical;
+    }
+    textarea.editor-area:focus, input.editor-input:focus {
+      outline: 2px solid var(--accent-soft); border-color: var(--accent);
+    }
+    .color-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .color-chip {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+      border: 1px solid var(--line); background: var(--surface-2); color: var(--text-2);
+    }
+    .color-chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+
+    /* Detective Side Drawer */
+    #detective-drawer {
+      position: fixed; top: 14px; right: 14px; bottom: 64px; width: min(420px, calc(100vw - 28px));
+      z-index: 75; display: none; flex-direction: column; gap: 12px;
+      background: var(--surface); border: 1px solid var(--line-strong);
+      border-radius: 16px; box-shadow: var(--shadow); padding: 16px 18px; overflow-y: auto;
+    }
+    #detective-drawer.open { display: flex; }
+    .det-section {
+      padding: 10px 12px; border-radius: 10px; background: var(--bg);
+      border: 1px solid var(--line); space-y: 6px;
+    }
+    .det-section h4 { margin: 0 0 6px 0; font-size: 13px; font-weight: 700; color: var(--text); }
+    .det-item { font-size: 12px; line-height: 1.55; color: var(--text-2); margin-bottom: 6px; }
+    .det-item strong { color: var(--text); }
+    .det-alert {
+      padding: 8px 10px; border-radius: 8px; border-left: 3px solid var(--accent);
+      background: var(--accent-soft); font-size: 12px; line-height: 1.5; color: var(--text);
+      margin-bottom: 6px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Controls (Layered Frosted Glass) -->
+  <div id="toolbar">
+    <div class="pill">
+      <span class="brand"><strong>CANVAS</strong> MVP · 真题实演</span>
+      <button type="button" class="btn btn--accent" id="btn-add-card">+ 新增卡片</button>
+      <button type="button" class="btn" id="btn-connect-mode">连线模式</button>
+      <button type="button" class="btn" id="btn-fit">总览画面</button>
+      <button type="button" class="btn" id="btn-zoom-out">-</button>
+      <span class="zoom-readout" id="zoom-readout">65%</span>
+      <button type="button" class="btn" id="btn-zoom-in">+</button>
+    </div>
+
+    <div class="pill">
+      <button type="button" class="btn" id="btn-bg">背景: 点阵</button>
+      <button type="button" class="btn" id="btn-theme">暗夜模式</button>
+      <button type="button" class="btn" id="btn-import">导入 .canvas</button>
+      <button type="button" class="btn" id="btn-export">导出 .canvas</button>
+      <button type="button" class="btn" id="btn-reset">恢复真题</button>
+      <input type="file" id="file-input" accept=".canvas,.json" style="display:none" />
+    </div>
+  </div>
+
+  <!-- Infinite Canvas Viewport -->
+  <div id="viewport" data-bg="dots">
+    <div id="world">
+      <svg id="edges-layer">
+        <defs>
+          <marker id="arrowhead" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="var(--edge)" />
+          </marker>
+          <marker id="arrowhead-accent" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+            <polygon points="0 0, 9 3.5, 0 7" fill="var(--accent)" />
+          </marker>
+        </defs>
+      </svg>
+      <div id="groups-layer"></div>
+      <div id="cards-layer"></div>
+      <div id="edge-labels-layer"></div>
+    </div>
+  </div>
+
+  <!-- Bottom-Left Tip -->
+  <div id="hint-pill">拖空白处平移 · 滚轮缩放 · 拖卡片挪位 · <strong>双击卡片大框编辑</strong></div>
+
+  <!-- Bottom-Right Silent Detective Pill (Frosted Glass) -->
+  <button type="button" id="detective-pill">
+    <span class="status-dot" id="det-dot"></span>
+    <span id="det-pill-text">暗线侦探 · 静默观察中 | 痕迹 0 条</span>
+  </button>
+
+  <!-- Detective 15-Min Review Drawer -->
+  <aside id="detective-drawer" aria-label="暗线只读侦探复盘抽屉">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">暗线只读侦探 · 事后复盘报告</div>
+        <div style="font-size:12px;color:var(--text-2);margin-top:2px;">100% 只读观测，绝不擅自修改或覆盖你的任何卡片</div>
+      </div>
+      <button type="button" class="btn" id="btn-close-det">关闭</button>
+    </div>
+
+    <div class="det-section">
+      <h4>一、空间与结构指标</h4>
+      <div id="det-metrics" class="det-item"></div>
+    </div>
+
+    <div class="det-section">
+      <h4>二、本次最值得追问（最多 3 条）</h4>
+      <div id="det-findings"></div>
+    </div>
+
+    <div class="det-section">
+      <h4>三、你的操作轨迹日志（按时间记录）</h4>
+      <div id="det-timeline" style="max-height:170px;overflow-y:auto;"></div>
+    </div>
+
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button type="button" class="btn btn--accent" id="btn-copy-det">复制复盘报告（Markdown）</button>
+    </div>
+    <textarea id="det-copy-fallback" class="editor-area" rows="4" readonly style="display:none;font-size:12px;"></textarea>
+  </aside>
+
+  <!-- Card Double-Click Editor Modal -->
+  <div class="modal-backdrop" id="editor-modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="ed-modal-title">编辑卡片</div>
+          <div style="font-size:12px;color:var(--text-2);margin-top:2px;" id="ed-zone-info">所在分区：—</div>
+        </div>
+        <span style="font-family:var(--font-mono);font-size:12px;color:var(--text-2);" id="ed-char-count">0 / 300 字</span>
+      </div>
+
+      <div>
+        <span class="field-label">语义状态色（仅表达证据状态，不做主题杂色）</span>
+        <div class="color-row" id="ed-color-row">
+          <button type="button" class="color-chip" data-c="">过程卡（无色）</button>
+          <button type="button" class="color-chip" data-c="#E8540F">唯一焦点（橙轻磨砂）</button>
+          <button type="button" class="color-chip" data-c="1">事实 / 痛点 / 反例（红）</button>
+          <button type="button" class="color-chip" data-c="6">待验证假设（紫）</button>
+          <button type="button" class="color-chip" data-c="4">已验证结论 / 批注（绿）</button>
+        </div>
+      </div>
+
+      <div>
+        <label class="field-label" for="ed-textarea">卡片正文（建议 80–120 字，超过 300 字侦探会提示拆卡；Ctrl + Enter 快速保存）</label>
+        <textarea id="ed-textarea" class="editor-area" rows="10"></textarea>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;">
+        <button type="button" class="btn" id="ed-delete" style="color:var(--red);">删除此卡</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn" id="ed-cancel">取消</button>
+          <button type="button" class="btn btn--accent" id="ed-save">保存卡片</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edge Label Modal -->
+  <div class="modal-backdrop" id="edge-modal">
+    <div class="modal-box" style="max-width:420px;">
+      <div class="modal-head">
+        <div class="modal-title">编辑连线关系（动词 + 对象，≤8 字）</div>
+      </div>
+      <div>
+        <input type="text" id="edge-label-input" class="editor-input" placeholder="例如：理清需求、找出底座、判断值不值得、沉淀候选" />
+      </div>
+      <div style="display:flex;justify-content:space-between;gap:8px;">
+        <button type="button" class="btn" id="edge-delete" style="color:var(--red);">删除连线</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn" id="edge-cancel">取消</button>
+          <button type="button" class="btn btn--accent" id="edge-save">确认</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var INITIAL_CANVAS = {
+        nodes: [
+          { id: "g0_nav", type: "group", x: 0, y: 0, width: 3180, height: 160, label: "G0｜总目标锁与本期边界", color: "#A49E96" },
+          { id: "z1_fact", type: "group", x: 0, y: 210, width: 580, height: 960, label: "区 1｜发现痛点与真实需求", color: "#A49E96" },
+          { id: "z2_diag", type: "group", x: 630, y: 210, width: 580, height: 960, label: "区 2｜寻找方案与开源底座", color: "#A49E96" },
+          { id: "z3_plan", type: "group", x: 1260, y: 210, width: 660, height: 960, label: "区 3｜价值判断与 20% 改造", color: "#A49E96" },
+          { id: "z4_out", type: "group", x: 1970, y: 210, width: 580, height: 960, label: "区 4｜真实产出与口播演示", color: "#A49E96" },
+          { id: "z5_card", type: "group", x: 2600, y: 210, width: 580, height: 960, label: "区 5｜资产沉淀与人类批注", color: "#A49E96" },
+
+          {
+            id: "c_goal", type: "text", x: 24, y: 24, width: 660, height: 112, color: "#E8540F",
+            text: "### Start here｜顶层总目标（防嵌套跑偏锁）\n把「看到收费工具 → 理清真需求 → 找开源底座 → 判值不值得 → 改 20%」跑通，做出 1 个真实可演示成品并拍成口播。本期不做：不从零造引擎、不硬造剪映类重软件。"
+          },
+          {
+            id: "c_legend", type: "text", x: 720, y: 24, width: 560, height: 112, color: "",
+            text: "### 颜色语义与上限图例\n橙磨砂 = 当前焦点（≤1张）｜ 红 = 痛点/事实/反例 ｜ 紫 = 待验假设 ｜ 绿 = 已验结论/人手批注。单卡 ≤300 字，边必写关系标签。"
+          },
+
+          {
+            id: "c_f1", type: "text", x: 24, y: 240, width: 532, height: 210, color: "1",
+            text: "### 事实 01｜撞到的收费与体验痛点\n看到好用的收费白板（如 Heptabase 月费约 60–100+ 元），又试用过老插嘴打断人思考的 AI 课堂。想顺手把核心工作流替出来，但不想花几周从零开发大软件。"
+          },
+          {
+            id: "c_f2", type: "text", x: 24, y: 480, width: 532, height: 220, color: "1",
+            text: "### 事实 02｜普通人的真实需求（不是要写大软件）\n普通专科生/创作者看到收费好功能时，真实需求只有两条：① 低成本解决当下高频刚需；② 工具按自己的思考节奏来（默认安静、点哪才答哪、文件存本地不锁死）。"
+          },
+          {
+            id: "c_f3", type: "text", x: 24, y: 730, width: 532, height: 220, color: "",
+            text: "### 参考素材｜起号漏斗对照（《卡片笔记》+ 百万粉案例）\n直接给外行讲源码或讲「Skill 目录怎么建」没人看；先切中「每月花钱买工具/AI 老抢话」的宽泛情绪痛点，再用 20% 改造成品收口才立得住专业度。"
+          },
+
+          {
+            id: "c_d1", type: "text", x: 654, y: 240, width: 532, height: 230, color: "",
+            text: "### 底座对比｜先找现成 80%，绝不从零写\n已对照 3 条路：① 从零写前端无限画布（耗时耗力）；② 改开源整应用 OpenPencil（偏大型设计器，聊天侧难直嵌）；③ 原生开放 .canvas 格式 + 右侧交互展示壳（零锁死、与 Obsidian 互通、随时导入导出）。"
+          },
+          {
+            id: "c_d2", type: "text", x: 654, y: 510, width: 532, height: 220, color: "",
+            text: "### 选题切口｜打破「太专业 vs 太泛」悖论\n外行开口：『每月几十上百的白板和老插嘴的 AI 老师，我拿开源改 20% 就替了』\n收口干货：展示怎样从痛点→理清需求→找底座→判断是否值得改。"
+          },
+
+          {
+            id: "c_p1", type: "text", x: 1284, y: 240, width: 612, height: 240, color: "4",
+            text: "### 正确顺序 5 步流（已按你的纠正校准）\n① 看到某功能产生痛点 → ② 先理清自己真实想要什么需求 → ③ 按需求去搜同类开源底座/方案 → ④ 过频次与成本闸门（判值不值得改） → ⑤ 拿现成 80% 只改最痛的 20%。"
+          },
+          {
+            id: "c_p2", type: "text", x: 1284, y: 510, width: 612, height: 200, color: "1",
+            text: "### 硬边界反例｜什么时候绝不自己改（别瞎折腾）\n像剪映（海量素材与音视频引擎）或每年只用 1–2 次的低频工具，老老实实充会员或凑合用完，硬让 AI 改就是负收益。"
+          },
+          {
+            id: "c_p3", type: "text", x: 1284, y: 740, width: 612, height: 200, color: "6",
+            text: "### 待你亲手填 1 个真例子（双击这张紫卡试用）\n除了画布以外，你最近还遇到过哪个「想用但收费太贵、或者少了一点顺手功能」的轻量小工具？把名字和你想改的那 20% 写在这里测试一下手感。"
+          },
+
+          {
+            id: "c_o1", type: "text", x: 1994, y: 240, width: 532, height: 280, color: "",
+            text: "### 产出 01｜可直接录屏的口播 4 段骨架\n0–3s 钩子：思考刚停两秒，AI 老师就开始抢答；好用的白板月付又要上百。\n3–25s 需求与底座：别傻傻从零写代码，先分清痛点和频次。\n25–75s 实演 20% 改造：展示右侧实时画布 + 静音按需陪跑 + 只读暗线侦探复盘。\n75–95s 边界与互动：剪映充会员，评论区留你最想替掉的收费工具。"
+          },
+
+          {
+            id: "c_a1", type: "text", x: 2624, y: 240, width: 532, height: 270, color: "6",
+            text: "### 候选资产卡 01（需由你改写签署后才算真学会）\n- **解决什么**：防止看到收费软件就冲动喊 AI 从零重写。\n- **为什么有用**：先理清真需求再找 80% 开源底座，过频次/维护成本闸门。\n- **边界**：重资产引擎与低频需求直接买现成。\n- **下周调用任务**：拍完这条口播演示后复用。"
+          },
+          {
+            id: "c_h1", type: "text", x: 2624, y: 540, width: 532, height: 220, color: "4",
+            text: "### 人类批注卡（留白给你挑刺）\n双击这里直接写：\n1. 这套 6 分区摆在右边看着顺眼吗？\n2. 直角折线连线、大框编辑、暗线复盘还缺什么？"
+          }
+        ],
+        edges: [
+          { id: "e1", fromNode: "c_goal", fromSide: "bottom", toNode: "c_f1", toSide: "top", toEnd: "arrow", label: "锚定真痛点" },
+          { id: "e2", fromNode: "c_f1", fromSide: "bottom", toNode: "c_f2", toSide: "top", toEnd: "arrow", label: "理清真需求" },
+          { id: "e3", fromNode: "c_f2", fromSide: "right", toNode: "c_d1", toSide: "left", toEnd: "arrow", label: "寻找开源底座" },
+          { id: "e4", fromNode: "c_d1", fromSide: "right", toNode: "c_p1", toSide: "left", toEnd: "arrow", label: "判定值不值得" },
+          { id: "e5", fromNode: "c_p1", fromSide: "right", toNode: "c_o1", toSide: "left", toEnd: "arrow", label: "改20%出成品" },
+          { id: "e6", fromNode: "c_o1", fromSide: "right", toNode: "c_a1", toSide: "left", toEnd: "arrow", label: "蒸馏候选卡" },
+          { id: "e7", fromNode: "c_a1", fromSide: "bottom", toNode: "c_h1", toSide: "top", toEnd: "arrow", label: "交给人改写" }
+        ]
+      };
+
+      var STORAGE_KEY = "canvas_mvp_live_workbench_v1";
+      var BG_MODES = ["dots", "grid", "plain"];
+      var BG_LABELS = { dots: "背景: 点阵", grid: "背景: 网格", plain: "背景: 纯净" };
+
+      var data = loadData();
+      var view = { x: 40, y: 86, scale: 0.56, theme: "light", bgIndex: 0 };
+      var detectiveLogs = [];
+      var connectState = { active: false, fromId: null };
+      var selectedCardId = null;
+      var editingCardId = null;
+      var editingEdgeId = null;
+
+      var viewport = document.getElementById("viewport");
+      var world = document.getElementById("world");
+      var edgesLayer = document.getElementById("edges-layer");
+      var groupsLayer = document.getElementById("groups-layer");
+      var cardsLayer = document.getElementById("cards-layer");
+      var edgeLabelsLayer = document.getElementById("edge-labels-layer");
+      var zoomReadout = document.getElementById("zoom-readout");
+
+      function loadData() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) return parsed;
+          }
+        } catch (e) {}
+        return JSON.parse(JSON.stringify(INITIAL_CANVAS));
+      }
+
+      function saveData() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+      }
+
+      function genId() {
+        return Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10);
+      }
+
+      function logAction(type, detail) {
+        var now = new Date();
+        var hh = String(now.getHours()).padStart(2, "0");
+        var mm = String(now.getMinutes()).padStart(2, "0");
+        var ss = String(now.getSeconds()).padStart(2, "0");
+        detectiveLogs.push({ ts: hh + ":" + mm + ":" + ss, type: type, detail: detail });
+        if (detectiveLogs.length > 60) detectiveLogs.shift();
+        runDetective();
+      }
+
+      function getZoneOfCard(n) {
+        var cx = n.x + n.width / 2;
+        var cy = n.y + n.height / 2;
+        var groups = data.nodes.filter(function (g) { return g.type === "group"; });
+        for (var i = 0; i < groups.length; i++) {
+          var g = groups[i];
+          if (cx >= g.x && cx <= g.x + g.width && cy >= g.y && cy <= g.y + g.height) {
+            return g.label || "未命名分区";
+          }
+        }
+        return "分区外（自由放置）";
+      }
+
+      function applyTransform() {
+        world.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.scale + ")";
+        zoomReadout.textContent = Math.round(view.scale * 100) + "%";
+      }
+
+      function fitView() {
+        if (!data.nodes.length) return;
+        var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        data.nodes.forEach(function (n) {
+          minX = Math.min(minX, n.x);
+          minY = Math.min(minY, n.y - 30);
+          maxX = Math.max(maxX, n.x + n.width);
+          maxY = Math.max(maxY, n.y + n.height);
+        });
+        var w = viewport.clientWidth - 48;
+        var h = viewport.clientHeight - 130;
+        var bw = Math.max(100, maxX - minX);
+        var bh = Math.max(100, maxY - minY);
+        view.scale = Math.max(0.22, Math.min(1.0, Math.min(w / bw, h / bh)));
+        view.x = (viewport.clientWidth - bw * view.scale) / 2 - minX * view.scale;
+        view.y = 76 + (h - bh * view.scale) / 2 - minY * view.scale;
+        applyTransform();
+      }
+
+      function getAnchor(node, side) {
+        if (side === "top") return { x: node.x + node.width / 2, y: node.y };
+        if (side === "bottom") return { x: node.x + node.width / 2, y: node.y + node.height };
+        if (side === "left") return { x: node.x, y: node.y + node.height / 2 };
+        return { x: node.x + node.width, y: node.y + node.height / 2 };
+      }
+
+      function autoSides(a, b) {
+        var acx = a.x + a.width / 2, acy = a.y + a.height / 2;
+        var bcx = b.x + b.width / 2, bcy = b.y + b.height / 2;
+        var dx = bcx - acx, dy = bcy - acy;
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          return dx >= 0 ? { f: "right", t: "left" } : { f: "left", t: "right" };
+        }
+        return dy >= 0 ? { f: "bottom", t: "top" } : { f: "top", t: "bottom" };
+      }
+
+      // Clean rounded orthogonal elbow connector (replaces ugly wild curves!)
+      function orthoPath(p1, s1, p2, s2) {
+        var r = 10;
+        var off = 2000;
+        var x1 = p1.x + off, y1 = p1.y + off;
+        var x2 = p2.x + off, y2 = p2.y + off;
+        var pts = [{ x: x1, y: y1 }];
+        var horiz1 = (s1 === "left" || s1 === "right");
+        var horiz2 = (s2 === "left" || s2 === "right");
+
+        if (horiz1 && horiz2) {
+          var mx = (x1 + x2) / 2;
+          pts.push({ x: mx, y: y1 }, { x: mx, y: y2 }, { x: x2, y: y2 });
+        } else if (!horiz1 && !horiz2) {
+          var my = (y1 + y2) / 2;
+          pts.push({ x: x1, y: my }, { x: x2, y: my }, { x: x2, y: y2 });
+        } else if (horiz1 && !horiz2) {
+          pts.push({ x: x2, y: y1 }, { x: x2, y: y2 });
+        } else {
+          pts.push({ x: x1, y: y2 }, { x: x2, y: y2 });
+        }
+
+        // Remove duplicate consecutive points
+        var clean = [pts[0]];
+        for (var i = 1; i < pts.length; i++) {
+          var prev = clean[clean.length - 1];
+          if (Math.hypot(pts[i].x - prev.x, pts[i].y - prev.y) > 1) clean.push(pts[i]);
+        }
+
+        var d = "M " + clean[0].x + " " + clean[0].y;
+        for (var j = 1; j < clean.length - 1; j++) {
+          var pPrev = clean[j - 1], pCur = clean[j], pNext = clean[j + 1];
+          var d1 = Math.hypot(pCur.x - pPrev.x, pCur.y - pPrev.y);
+          var d2 = Math.hypot(pNext.x - pCur.x, pNext.y - pCur.y);
+          var cr = Math.min(r, d1 / 2, d2 / 2);
+          var ax = pCur.x - ((pCur.x - pPrev.x) / d1) * cr;
+          var ay = pCur.y - ((pCur.y - pPrev.y) / d1) * cr;
+          var bx = pCur.x + ((pNext.x - pCur.x) / d2) * cr;
+          var by = pCur.y + ((pNext.y - pCur.y) / d2) * cr;
+          d += " L " + ax + " " + ay + " Q " + pCur.x + " " + pCur.y + " " + bx + " " + by;
+        }
+        var last = clean[clean.length - 1];
+        d += " L " + last.x + " " + last.y;
+
+        // Label midpoint
+        var midIdx = Math.floor(clean.length / 2);
+        var lx = ((clean[midIdx - 1].x + clean[midIdx].x) / 2) - off;
+        var ly = ((clean[midIdx - 1].y + clean[midIdx].y) / 2) - off;
+        return { d: d, lx: lx, ly: ly };
+      }
+
+      function renderEdges() {
+        var defs = edgesLayer.querySelector("defs").outerHTML;
+        edgesLayer.innerHTML = defs;
+        edgeLabelsLayer.innerHTML = "";
+        var nodeMap = {};
+        data.nodes.forEach(function (n) { nodeMap[n.id] = n; });
+
+        data.edges.forEach(function (e) {
+          var a = nodeMap[e.fromNode], b = nodeMap[e.toNode];
+          if (!a || !b) return;
+          var sides = autoSides(a, b);
+          var s1 = e.fromSide || sides.f;
+          var s2 = e.toSide || sides.t;
+          var p1 = getAnchor(a, s1);
+          var p2 = getAnchor(b, s2);
+          var res = orthoPath(p1, s1, p2, s2);
+
+          var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", res.d);
+          path.setAttribute("fill", "none");
+          path.setAttribute("stroke", e.color === "1" ? "var(--red)" : "var(--edge)");
+          path.setAttribute("stroke-width", "1.75");
+          path.setAttribute("marker-end", "url(#arrowhead)");
+          edgesLayer.appendChild(path);
+
+          var lbl = document.createElement("div");
+          lbl.className = "edge-label-pill";
+          lbl.style.left = res.lx + "px";
+          lbl.style.top = res.ly + "px";
+          lbl.textContent = e.label ? e.label : "+ 写关系";
+          if (!e.label) lbl.style.color = "var(--accent)";
+          lbl.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            openEdgeModal(e.id);
+          });
+          edgeLabelsLayer.appendChild(lbl);
+        });
+      }
+
+      function splitTitleBody(raw) {
+        var lines = String(raw || "").split("\n");
+        var first = (lines[0] || "").replace(/^#+\s*/, "").trim();
+        var rest = lines.slice(1).join("\n").replace(/^\n+/, "");
+        return { title: first || "（未命名卡片）", body: rest };
+      }
+
+      function renderAll() {
+        groupsLayer.innerHTML = "";
+        cardsLayer.innerHTML = "";
+
+        data.nodes.forEach(function (n) {
+          if (n.type === "group") {
+            var g = document.createElement("div");
+            g.className = "group-node";
+            g.style.left = n.x + "px";
+            g.style.top = n.y + "px";
+            g.style.width = n.width + "px";
+            g.style.height = n.height + "px";
+            var gl = document.createElement("div");
+            gl.className = "group-label";
+            gl.textContent = n.label || "";
+            g.appendChild(gl);
+            groupsLayer.appendChild(g);
+            return;
+          }
+
+          var card = document.createElement("div");
+          card.className = "card-node";
+          if (n.id === selectedCardId) card.classList.add("selected");
+          if (connectState.active && connectState.fromId === n.id) card.classList.add("connect-source");
+          card.setAttribute("data-id", n.id);
+          card.setAttribute("data-color", n.color || "");
+          card.style.left = n.x + "px";
+          card.style.top = n.y + "px";
+          card.style.width = n.width + "px";
+          card.style.height = n.height + "px";
+
+          var badgeText = "过程";
+          if (n.color === "#E8540F") badgeText = "焦点";
+          else if (n.color === "1") badgeText = "事实/反例";
+          else if (n.color === "6") badgeText = "待验假设";
+          else if (n.color === "4") badgeText = "结论/批注";
+
+          var charCount = (n.text || "").length;
+          var parts = splitTitleBody(n.text);
+
+          card.innerHTML =
+            '<div class="card-meta">' +
+              '<span class="card-badge">' + escapeHtml(badgeText) + '</span>' +
+              '<span>' + charCount + ' 字</span>' +
+            '</div>' +
+            '<div class="card-title">' + escapeHtml(parts.title) + '</div>' +
+            '<div class="card-body">' + escapeHtml(parts.body) + '</div>';
+
+          attachCardEvents(card, n);
+          cardsLayer.appendChild(card);
+        });
+
+        renderEdges();
+        runDetective();
+      }
+
+      function attachCardEvents(el, node) {
+        var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+
+        el.addEventListener("pointerdown", function (ev) {
+          if (ev.button !== 0) return;
+          ev.stopPropagation();
+
+          if (connectState.active) {
+            handleConnectClick(node.id);
+            return;
+          }
+
+          selectedCardId = node.id;
+          dragging = true; moved = false;
+          sx = ev.clientX; sy = ev.clientY;
+          ox = node.x; oy = node.y;
+          el.classList.add("dragging");
+          el.setPointerCapture(ev.pointerId);
+        });
+
+        el.addEventListener("pointermove", function (ev) {
+          if (!dragging) return;
+          var dx = (ev.clientX - sx) / view.scale;
+          var dy = (ev.clientY - sy) / view.scale;
+          if (Math.hypot(dx, dy) > 3) moved = true;
+          node.x = Math.round(ox + dx);
+          node.y = Math.round(oy + dy);
+          el.style.left = node.x + "px";
+          el.style.top = node.y + "px";
+          renderEdges();
+        });
+
+        el.addEventListener("pointerup", function (ev) {
+          if (!dragging) return;
+          dragging = false;
+          el.classList.remove("dragging");
+          try { el.releasePointerCapture(ev.pointerId); } catch (e) {}
+          if (moved) {
+            saveData();
+            logAction("拖动位置", "移动「" + splitTitleBody(node.text).title.slice(0, 14) + "」至 " + getZoneOfCard(node));
+          }
+          renderAll();
+        });
+
+        el.addEventListener("dblclick", function (ev) {
+          ev.stopPropagation();
+          openCardModal(node.id);
+        });
+      }
+
+      function handleConnectClick(nodeId) {
+        if (!connectState.fromId) {
+          connectState.fromId = nodeId;
+          renderAll();
+          return;
+        }
+        if (connectState.fromId === nodeId) {
+          connectState.fromId = null;
+          renderAll();
+          return;
+        }
+        var newEdge = {
+          id: genId(),
+          fromNode: connectState.fromId,
+          toNode: nodeId,
+          toEnd: "arrow",
+          label: ""
+        };
+        data.edges.push(newEdge);
+        connectState.active = false;
+        connectState.fromId = null;
+        document.getElementById("btn-connect-mode").classList.remove("btn--active");
+        saveData();
+        logAction("新建连线", "添加了一条尚未命名关系的连线");
+        renderAll();
+        openEdgeModal(newEdge.id);
+      }
+
+      // Panning & Zooming
+      var pan = { active: false, sx: 0, sy: 0, vx: 0, vy: 0 };
+      viewport.addEventListener("pointerdown", function (ev) {
+        if (ev.target !== viewport && ev.target !== world && ev.target !== edgesLayer) return;
+        pan.active = true; pan.sx = ev.clientX; pan.sy = ev.clientY;
+        pan.vx = view.x; pan.vy = view.y;
+        viewport.classList.add("panning");
+        selectedCardId = null;
+      });
+      window.addEventListener("pointermove", function (ev) {
+        if (!pan.active) return;
+        view.x = pan.vx + (ev.clientX - pan.sx);
+        view.y = pan.vy + (ev.clientY - pan.sy);
+        applyTransform();
+      });
+      window.addEventListener("pointerup", function () {
+        if (pan.active) { pan.active = false; viewport.classList.remove("panning"); }
+      });
+
+      viewport.addEventListener("wheel", function (ev) {
+        ev.preventDefault();
+        var factor = ev.deltaY < 0 ? 1.1 : 0.9;
+        var nextScale = Math.max(0.2, Math.min(1.6, view.scale * factor));
+        var rect = viewport.getBoundingClientRect();
+        var mx = ev.clientX - rect.left;
+        var my = ev.clientY - rect.top;
+        view.x = mx - (mx - view.x) * (nextScale / view.scale);
+        view.y = my - (my - view.y) * (nextScale / view.scale);
+        view.scale = nextScale;
+        applyTransform();
+      }, { passive: false });
+
+      // Double-Click Editor Modal
+      var editorModal = document.getElementById("editor-modal");
+      var edTextarea = document.getElementById("ed-textarea");
+      var edCharCount = document.getElementById("ed-char-count");
+      var edColor = "";
+
+      function openCardModal(id) {
+        var node = data.nodes.find(function (n) { return n.id === id; });
+        if (!node) return;
+        editingCardId = id;
+        edColor = node.color || "";
+        document.getElementById("ed-modal-title").textContent = "编辑卡片 · " + splitTitleBody(node.text).title.slice(0, 18);
+        document.getElementById("ed-zone-info").textContent = "所在分区：" + getZoneOfCard(node);
+        edTextarea.value = node.text || "";
+        updateEditorColorUI();
+        updateCharCounter();
+        editorModal.classList.add("open");
+        setTimeout(function () { edTextarea.focus(); }, 30);
+      }
+
+      function updateEditorColorUI() {
+        document.querySelectorAll("#ed-color-row .color-chip").forEach(function (ch) {
+          ch.classList.toggle("active", ch.getAttribute("data-c") === edColor);
+        });
+      }
+
+      function updateCharCounter() {
+        var len = edTextarea.value.length;
+        edCharCount.textContent = len + " / 300 字";
+        edCharCount.style.color = len > 300 ? "var(--red)" : "var(--text-2)";
+      }
+
+      edTextarea.addEventListener("input", updateCharCounter);
+      document.querySelectorAll("#ed-color-row .color-chip").forEach(function (ch) {
+        ch.addEventListener("click", function () {
+          edColor = ch.getAttribute("data-c");
+          updateEditorColorUI();
+        });
+      });
+
+      function saveCardEdit() {
+        var node = data.nodes.find(function (n) { return n.id === editingCardId; });
+        if (node) {
+          node.text = edTextarea.value;
+          node.color = edColor;
+          var lines = Math.max(4, Math.ceil(node.text.length / 26));
+          node.height = Math.max(node.height, Math.min(360, 80 + lines * 20));
+          saveData();
+          logAction("编辑卡片", "修改了「" + splitTitleBody(node.text).title.slice(0, 16) + "」(" + node.text.length + "字)");
+          renderAll();
+        }
+        editorModal.classList.remove("open");
+      }
+
+      document.getElementById("ed-save").addEventListener("click", saveCardEdit);
+      document.getElementById("ed-cancel").addEventListener("click", function () { editorModal.classList.remove("open"); });
+      document.getElementById("ed-delete").addEventListener("click", function () {
+        if (!editingCardId) return;
+        data.nodes = data.nodes.filter(function (n) { return n.id !== editingCardId; });
+        data.edges = data.edges.filter(function (e) { return e.fromNode !== editingCardId && e.toNode !== editingCardId; });
+        saveData();
+        logAction("删除卡片", "删掉了 1 张卡片");
+        editorModal.classList.remove("open");
+        renderAll();
+      });
+      edTextarea.addEventListener("keydown", function (ev) {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); saveCardEdit(); }
+      });
+
+      // Edge Modal
+      var edgeModal = document.getElementById("edge-modal");
+      var edgeInput = document.getElementById("edge-label-input");
+      function openEdgeModal(id) {
+        var e = data.edges.find(function (x) { return x.id === id; });
+        if (!e) return;
+        editingEdgeId = id;
+        edgeInput.value = e.label || "";
+        edgeModal.classList.add("open");
+        setTimeout(function () { edgeInput.focus(); }, 30);
+      }
+      document.getElementById("edge-save").addEventListener("click", function () {
+        var e = data.edges.find(function (x) { return x.id === editingEdgeId; });
+        if (e) {
+          e.label = edgeInput.value.trim();
+          saveData();
+          logAction("标注连线", "关系标签设为「" + (e.label || "空") + "」");
+          renderAll();
+        }
+        edgeModal.classList.remove("open");
+      });
+      document.getElementById("edge-cancel").addEventListener("click", function () { edgeModal.classList.remove("open"); });
+      document.getElementById("edge-delete").addEventListener("click", function () {
+        data.edges = data.edges.filter(function (x) { return x.id !== editingEdgeId; });
+        saveData();
+        logAction("删除连线", "移除 1 条连线");
+        edgeModal.classList.remove("open");
+        renderAll();
+      });
+
+      // Read-Only Silent Detective Analysis Engine (ZERO mutations!)
+      function evaluateDetective() {
+        var cards = data.nodes.filter(function (n) { return n.type !== "group"; });
+        var edges = data.edges;
+        var deg = {};
+        cards.forEach(function (c) { deg[c.id] = 0; });
+        edges.forEach(function (e) {
+          if (deg[e.fromNode] !== undefined) deg[e.fromNode]++;
+          if (deg[e.toNode] !== undefined) deg[e.toNode]++;
+        });
+
+        var zones = {};
+        var z5Ids = {};
+        cards.forEach(function (c) {
+          var z = getZoneOfCard(c);
+          zones[z] = (zones[z] || 0) + 1;
+          if (z.indexOf("区 5") === 0) z5Ids[c.id] = true;
+        });
+
+        var total = cards.length;
+        var isolated = cards.filter(function (c) { return deg[c.id] === 0; });
+        var overlength = cards.filter(function (c) { return (c.text || "").length > 300 && !z5Ids[c.id]; });
+        var unlabeled = edges.filter(function (e) { return !(e.label || "").trim(); });
+
+        var leftCnt = 0, rightCnt = 0, z1Cnt = 0;
+        Object.keys(zones).forEach(function (k) {
+          if (k.indexOf("区 1") === 0) { leftCnt += zones[k]; z1Cnt += zones[k]; }
+          if (k.indexOf("区 2") === 0) { leftCnt += zones[k]; }
+          if (k.indexOf("区 4") === 0 || k.indexOf("区 5") === 0) { rightCnt += zones[k]; }
+        });
+
+        var findings = [];
+        if (total > 0 && (rightCnt / total > 0.6) && (leftCnt / total < 0.25) && z1Cnt < 3) {
+          findings.push({
+            tag: "A1 · 右半偏科",
+            msg: "左半边事实卡不足（区 1 仅 " + z1Cnt + " 张），右侧产出/沉淀已超六成。",
+            ask: "谁在什么具体场景卡住、他原话怎么说？先补 2 张再往右推。"
+          });
+        }
+        if (isolated.length >= 5) {
+          findings.push({
+            tag: "A2 · 孤立卡过多",
+            msg: "当前有 " + isolated.length + " 张卡没有任何连线。",
+            ask: "挑出 2 张孤立卡，用连线写清它支持还是反驳哪一条判断。"
+          });
+        }
+        if (overlength.length > 0) {
+          findings.push({
+            tag: "A3 · 单卡超 300 字",
+            msg: "卡片「" + splitTitleBody(overlength[0].text).title.slice(0, 14) + "」达 " + overlength[0].text.length + " 字。",
+            ask: "超过 300 字会退化成短文，能拆成 2 张『一卡一判断』吗？"
+          });
+        }
+        if (edges.length > 0 && (unlabeled.length / edges.length) > 0.3) {
+          findings.push({
+            tag: "S4 · 无标签连线偏多",
+            msg: edges.length + " 条线里有 " + unlabeled.length + " 条没写关系标签。",
+            ask: "这几条箭头的因果到底是什么？（试着用 4 个字写出来）"
+          });
+        }
+        var unsignedZ5 = cards.filter(function (c) {
+          return z5Ids[c.id] && (c.text || "").indexOf("需由你改写签署") !== -1;
+        });
+        if (unsignedZ5.length > 0) {
+          findings.push({
+            tag: "D14 · 区 5 尚未本人签署",
+            msg: "区 5 候选卡仍是系统预设文案（还写着『需由你改写签署』）。",
+            ask: "双击区 5 卡片，合上前面分区用你自己的话重写一遍才算真正学会。"
+          });
+        }
+        var purplePlaceholder = cards.find(function (c) {
+          return c.id === "c_p3" && (c.text || "").indexOf("双击这张紫卡试用") !== -1;
+        });
+        if (purplePlaceholder) {
+          findings.push({
+            tag: "S6 · 待验假设占位未填",
+            msg: "区 3 紫色假设卡「c_p3」尚未填入你的真实样本。",
+            ask: "你最近想平替哪个收费工具？双击区 3 紫卡填 1 句试试看。"
+          });
+        }
+
+        return {
+          total: total,
+          edgesCount: edges.length,
+          isolatedCount: isolated.length,
+          overlengthCount: overlength.length,
+          unlabeledCount: unlabeled.length,
+          zones: zones,
+          findings: findings.slice(0, 3)
+        };
+      }
+
+      function runDetective() {
+        var r = evaluateDetective();
+        var dot = document.getElementById("det-dot");
+        var pillText = document.getElementById("det-pill-text");
+        var hasHard = r.findings.some(function (f) { return f.tag.indexOf("A") === 0; });
+        dot.className = "status-dot" + (hasHard ? " warn" : "");
+        pillText.textContent = "暗线侦探 · 静默观察中 | 追问 " + r.findings.length + " · 痕迹 " + detectiveLogs.length;
+
+        var zoneStr = Object.keys(r.zones).map(function (k) {
+          return k.split("｜")[0] + ": " + r.zones[k];
+        }).join(" ｜ ");
+        document.getElementById("det-metrics").innerHTML =
+          "卡片总数：<strong>" + r.total + "</strong> · 连线：<strong>" + r.edgesCount + "</strong> · 孤立卡：<strong>" + r.isolatedCount + "</strong> · 超长卡：<strong>" + r.overlengthCount + "</strong><br/>分区分布：" + escapeHtml(zoneStr || "暂无");
+
+        var findEl = document.getElementById("det-findings");
+        if (!r.findings.length) {
+          findEl.innerHTML = '<div class="det-item">当前空间布局与证据留痕干净，无硬报警。</div>';
+        } else {
+          findEl.innerHTML = r.findings.map(function (f) {
+            return '<div class="det-alert"><strong>[' + escapeHtml(f.tag) + ']</strong> ' + escapeHtml(f.msg) + '<br/><strong>追问：</strong>' + escapeHtml(f.ask) + '</div>';
+          }).join("");
+        }
+
+        var tlEl = document.getElementById("det-timeline");
+        if (!detectiveLogs.length) {
+          tlEl.innerHTML = '<div class="det-item">暂无操作痕迹——拖动或双击修改一张卡，这里会自动开始记录。</div>';
+        } else {
+          tlEl.innerHTML = detectiveLogs.slice().reverse().map(function (item) {
+            return '<div class="det-item"><code>' + escapeHtml(item.ts) + '</code> <strong>[' + escapeHtml(item.type) + ']</strong> ' + escapeHtml(item.detail) + '</div>';
+          }).join("");
+        }
+      }
+
+      // Toolbar Button Wiring
+      document.getElementById("btn-add-card").addEventListener("click", function () {
+        var rect = viewport.getBoundingClientRect();
+        var cx = Math.round(((rect.width / 2) - view.x) / view.scale - 220);
+        var cy = Math.round(((rect.height / 2) - view.y) / view.scale - 90);
+        var nc = {
+          id: genId(), type: "text", x: cx, y: cy, width: 440, height: 180, color: "",
+          text: "### 新卡片\n\n写清 1 个事实、1 个判断或 1 个反例。"
+        };
+        data.nodes.push(nc);
+        saveData();
+        logAction("新增卡片", "在 " + getZoneOfCard(nc) + " 新建 1 张卡片");
+        renderAll();
+        openCardModal(nc.id);
+      });
+
+      document.getElementById("btn-connect-mode").addEventListener("click", function () {
+        connectState.active = !connectState.active;
+        connectState.fromId = null;
+        this.classList.toggle("btn--active", connectState.active);
+        renderAll();
+      });
+
+      document.getElementById("btn-fit").addEventListener("click", fitView);
+      document.getElementById("btn-zoom-in").addEventListener("click", function () {
+        view.scale = Math.min(1.6, view.scale * 1.15); applyTransform();
+      });
+      document.getElementById("btn-zoom-out").addEventListener("click", function () {
+        view.scale = Math.max(0.2, view.scale * 0.85); applyTransform();
+      });
+
+      document.getElementById("btn-bg").addEventListener("click", function () {
+        view.bgIndex = (view.bgIndex + 1) % BG_MODES.length;
+        var mode = BG_MODES[view.bgIndex];
+        viewport.setAttribute("data-bg", mode);
+        this.textContent = BG_LABELS[mode];
+      });
+
+      document.getElementById("btn-theme").addEventListener("click", function () {
+        view.theme = view.theme === "light" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", view.theme === "dark" ? "dark" : "");
+        this.textContent = view.theme === "dark" ? "日间模式" : "暗夜模式";
+      });
+
+      document.getElementById("btn-export").addEventListener("click", function () {
+        var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url; a.download = "canvas-mvp-实战.canvas";
+        a.click();
+        URL.revokeObjectURL(url);
+        logAction("导出画布", "导出原生 JSON .canvas 文件（与 Obsidian 完全兼容）");
+      });
+
+      var fileInput = document.getElementById("file-input");
+      document.getElementById("btn-import").addEventListener("click", function () { fileInput.click(); });
+      fileInput.addEventListener("change", function (ev) {
+        var f = ev.target.files && ev.target.files[0];
+        if (!f) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var parsed = JSON.parse(String(reader.result));
+            if (Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) {
+              data = parsed;
+              saveData();
+              logAction("导入画布", "载入本地文件：" + f.name);
+              renderAll();
+              fitView();
+            }
+          } catch (e) {}
+        };
+        reader.readAsText(f, "utf-8");
+        fileInput.value = "";
+      });
+
+      document.getElementById("btn-reset").addEventListener("click", function () {
+        data = JSON.parse(JSON.stringify(INITIAL_CANVAS));
+        detectiveLogs = [];
+        saveData();
+        logAction("重置演示", "已恢复默认『收费工具→改20%』真题演示画布");
+        renderAll();
+        fitView();
+      });
+
+      // Detective Drawer Wiring
+      var detDrawer = document.getElementById("detective-drawer");
+      document.getElementById("detective-pill").addEventListener("click", function () {
+        detDrawer.classList.toggle("open");
+        runDetective();
+      });
+      document.getElementById("btn-close-det").addEventListener("click", function () {
+        detDrawer.classList.remove("open");
+      });
+
+      document.getElementById("btn-copy-det").addEventListener("click", function () {
+        var r = evaluateDetective();
+        var lines = [
+          "# 暗线只读侦探 · 事后复盘报告",
+          "- 卡片数：" + r.total + " | 连线数：" + r.edgesCount + " | 孤立卡：" + r.isolatedCount + " | 超长卡：" + r.overlengthCount,
+          "",
+          "## 本次追问（最多 3 条）"
+        ];
+        r.findings.forEach(function (f) {
+          lines.push("- **[" + f.tag + "]** " + f.msg + " → 追问：" + f.ask);
+        });
+        lines.push("", "## 操作轨迹");
+        detectiveLogs.forEach(function (it) {
+          lines.push("- `" + it.ts + "` [" + it.type + "] " + it.detail);
+        });
+        var md = lines.join("\n");
+        var fb = document.getElementById("det-copy-fallback");
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(md).then(function () {
+            fb.style.display = "none";
+            document.getElementById("btn-copy-det").textContent = "已复制 ✅";
+            setTimeout(function () { document.getElementById("btn-copy-det").textContent = "复制复盘报告（Markdown）"; }, 1800);
+          }).catch(function () { fb.value = md; fb.style.display = "block"; });
+        } else {
+          fb.value = md; fb.style.display = "block";
+        }
+      });
+
+      function escapeHtml(str) {
+        return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+
+      // Init
+      renderAll();
+      setTimeout(fitView, 40);
+      window.addEventListener("resize", fitView);
+    })();
+  </script>
+</body>
+</html>

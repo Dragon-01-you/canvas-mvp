@@ -1,0 +1,184 @@
+{
+  "nodes": [
+    {
+      "id": "311ef44646eabb20",
+      "type": "group",
+      "x": 6960,
+      "y": 0,
+      "width": 3280,
+      "height": 200,
+      "color": "#A49E96",
+      "label": "G0｜导航与边界（Start here）"
+    },
+    {
+      "id": "0593f69f48ec3f80",
+      "type": "group",
+      "x": 6960,
+      "y": 190,
+      "width": 620,
+      "height": 1220,
+      "color": "#A49E96",
+      "label": "区 1｜问题与事实"
+    },
+    {
+      "id": "14ca857e2124d9b6",
+      "type": "group",
+      "x": 7616,
+      "y": 192,
+      "width": 620,
+      "height": 1220,
+      "color": "#A49E96",
+      "label": "区 2｜诊断与切口"
+    },
+    {
+      "id": "e0ae9eddcf6b9501",
+      "type": "group",
+      "x": 8280,
+      "y": 190,
+      "width": 760,
+      "height": 1220,
+      "color": "#A49E96",
+      "label": "区 3｜推演骨架"
+    },
+    {
+      "id": "cb6f6e2257bf394f",
+      "type": "group",
+      "x": 9080,
+      "y": 190,
+      "width": 560,
+      "height": 1220,
+      "color": "#A49E96",
+      "label": "区 4｜产出与行动"
+    },
+    {
+      "id": "09342f1763baf50b",
+      "type": "group",
+      "x": 9680,
+      "y": 190,
+      "width": 560,
+      "height": 1220,
+      "color": "#A49E96",
+      "label": "区 5｜沉淀与批注"
+    },
+    {
+      "id": "697e0a84a012ed74",
+      "type": "text",
+      "x": 6980,
+      "y": 25,
+      "width": 360,
+      "height": 100,
+      "color": "#E8540F",
+      "text": "### Start here\n\n**一句话目标**：把____这件事，推进到能判断、能行动的下一步。\n\n**本期不做**：____。"
+    },
+    {
+      "id": "350e047cc392e18c",
+      "type": "text",
+      "x": 6980,
+      "y": 220,
+      "width": 580,
+      "height": 240,
+      "text": "### 事实 01\n\n- 谁在什么场景卡住：\n- 他原话怎么说：\n- 现在用什么替代：\n\n来源："
+    },
+    {
+      "id": "9c46942c91b73847",
+      "type": "text",
+      "x": 7640,
+      "y": 216,
+      "width": 580,
+      "height": 240,
+      "text": "### 切口 01\n\n- 真正的矛盾：\n- 为什么现在必须解决：\n- 先不做什么："
+    },
+    {
+      "id": "f4ccc6e820660492",
+      "type": "text",
+      "x": 8300,
+      "y": 220,
+      "width": 720,
+      "height": 260,
+      "text": "### 第 1 步判断\n\n- 因为：\n- 所以：\n- 反例/边界：\n\n→ 下一步："
+    },
+    {
+      "id": "a12982d66bcd6ed3",
+      "type": "text",
+      "x": 9100,
+      "y": 220,
+      "width": 520,
+      "height": 240,
+      "text": "### 产出 01\n\n- 给谁看/给谁用：\n- 最小可交付：\n- 验收标准："
+    },
+    {
+      "id": "d90dcaccfeb8bb75",
+      "type": "text",
+      "x": 9700,
+      "y": 220,
+      "width": 520,
+      "height": 260,
+      "text": "### 候选资产卡 01\n\n- 一句话结论：\n- 适用边界：\n- 反例：\n- 关联：\n\n（由本人改写签署后入库）"
+    },
+    {
+      "id": "7fed67f25588c887",
+      "type": "text",
+      "x": 9700,
+      "y": 520,
+      "width": 520,
+      "height": 200,
+      "text": "### 人类批注\n\n- 哪一句不像我会说的话：\n- 下次追问："
+    }
+  ],
+  "edges": [
+    {
+      "id": "b8f6d55fbb26143a",
+      "fromNode": "697e0a84a012ed74",
+      "toNode": "350e047cc392e18c",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "定义问题"
+    },
+    {
+      "id": "ba055d9290e3298a",
+      "fromNode": "350e047cc392e18c",
+      "toNode": "9c46942c91b73847",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "收束切口"
+    },
+    {
+      "id": "b74dc5ffa94e8094",
+      "fromNode": "9c46942c91b73847",
+      "toNode": "f4ccc6e820660492",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "推出假设"
+    },
+    {
+      "id": "84f56a125d7c2617",
+      "fromNode": "f4ccc6e820660492",
+      "toNode": "a12982d66bcd6ed3",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "形成产出"
+    },
+    {
+      "id": "29c8eb8c8504acb0",
+      "fromNode": "a12982d66bcd6ed3",
+      "toNode": "d90dcaccfeb8bb75",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "沉淀候选"
+    },
+    {
+      "id": "1b61440d26350b0e",
+      "fromNode": "d90dcaccfeb8bb75",
+      "toNode": "7fed67f25588c887",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "交给人改"
+    }
+  ]
+}

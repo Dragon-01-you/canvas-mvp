@@ -1,0 +1,177 @@
+/**
+ * 宿主桥接层：@modelcontextprotocol/ext-apps 客户端封装。
+ * 顺序铁律：先挂 ontoolinput / ontoolresult / onhostcontextchanged，再 connect()。
+ * 独立预览（不在 iframe 内）时安全降级，不抛错、不空白。
+ */
+
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from "@modelcontextprotocol/ext-apps";
+
+const CONNECT_TIMEOUT_MS = 2500;
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(`${label} 超时（${ms}ms）`)), ms);
+    }),
+  ]);
+}
+
+function textOf(result) {
+  return (result?.content || [])
+    .filter((item) => item && item.type === "text")
+    .map((item) => item.text)
+    .join("\n");
+}
+
+export function createBridge() {
+  const bridge = {
+    app: null,
+    isConnected: false,
+    standalone: false,
+    capabilities: {},
+    onToolInput: null,
+    onToolResult: null,
+    onToolCancelled: null,
+    onHostContext: null,
+    onStatus: null,
+  };
+
+  function notify(message) {
+    if (typeof bridge.onStatus === "function") bridge.onStatus(message);
+  }
+
+  function applyContext(ctx) {
+    if (!ctx) return;
+    if (ctx.theme) applyDocumentTheme(ctx.theme);
+    if (ctx.styles && ctx.styles.variables) applyHostStyleVariables(ctx.styles.variables);
+    if (typeof bridge.onHostContext === "function") bridge.onHostContext(ctx);
+  }
+
+  async function connect() {
+    const app = new App({ name: "教学工作画布", version: "1.1.0" }, {});
+    bridge.app = app;
+
+    // 先绑定回调，避免宿主早发的通知丢失。
+    app.ontoolinput = (params) => {
+      if (typeof bridge.onToolInput === "function") bridge.onToolInput(params?.arguments || {});
+    };
+    app.ontoolresult = (params) => {
+      if (typeof bridge.onToolResult === "function") bridge.onToolResult(params);
+    };
+    app.ontoolcancelled = (params) => {
+      if (typeof bridge.onToolCancelled === "function") bridge.onToolCancelled(params);
+    };
+    app.onhostcontextchanged = (ctx) => applyContext(ctx);
+
+    const inFrame = typeof window !== "undefined" && window.parent && window.parent !== window;
+    if (!inFrame) {
+      bridge.standalone = true;
+      notify("独立预览模式：未连接宿主，编辑器可看不可存");
+      return false;
+    }
+
+    try {
+      await withTimeout(app.connect(), CONNECT_TIMEOUT_MS, "连接宿主");
+    } catch (err) {
+      bridge.standalone = true;
+      console.warn("[bridge] 连接宿主失败，转入只读预览：", err && err.message ? err.message : err);
+      notify("连接宿主超时：当前为只读预览");
+      return false;
+    }
+
+    bridge.isConnected = true;
+    bridge.capabilities = app.getHostCapabilities() || {};
+    applyContext(app.getHostContext());
+    notify("已连接宿主");
+    return true;
+  }
+
+  async function callTool(name, args) {
+    if (!bridge.isConnected || !bridge.app) {
+      throw new Error(`尚未连接宿主，无法调用 ${name}`);
+    }
+    const result = await bridge.app.callServerTool({ name, arguments: args || {} });
+    if (result && result.isError) {
+      throw new Error(textOf(result) || `${name} 返回错误`);
+    }
+    if (result && result.structuredContent) return result.structuredContent;
+    const raw = textOf(result);
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { text: raw };
+    }
+  }
+
+  return Object.assign(bridge, {
+    connect,
+    callTool,
+    async loadCanvas(canvasPath) {
+      return callTool("app_load_canvas", { canvasPath });
+    },
+    async saveCanvas(payload) {
+      return callTool("app_save_canvas", payload);
+    },
+    async readVaultAsset(filePath) {
+      return callTool("app_read_vault_asset", { filePath });
+    },
+    async reloadLatest(canvasPath) {
+      return callTool("app_reload_latest_canvas", { canvasPath });
+    },
+    async importAsset(payload) {
+      return callTool("app_import_asset", payload);
+    },
+    async listCanvases(folder) {
+      return callTool("app_list_canvases", folder ? { folder } : {});
+    },
+    async openVaultFolder(folder) {
+      return callTool("app_open_vault_folder", folder ? { folder } : {});
+    },
+    async downloadFile(name, text, mimeType = "application/json") {
+      const contents = [{
+        type: "resource",
+        resource: { uri: `file:///${encodeURIComponent(name)}`, mimeType, text },
+      }];
+      if (bridge.app && typeof bridge.app.downloadFile === "function") {
+        const res = await bridge.app.downloadFile({ contents });
+        return !(res && res.isError);
+      }
+      const blob = new Blob([text], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      return true;
+    },
+    canUpdateContext() {
+      return Boolean(bridge.capabilities && bridge.capabilities.updateModelContext);
+    },
+    canMessage() {
+      return Boolean(bridge.capabilities && bridge.capabilities.message);
+    },
+    async sendSelectionToContext(summaryText, structured) {
+      if (!bridge.app || !bridge.canUpdateContext()) return false;
+      const payload = { content: [{ type: "text", text: summaryText }] };
+      if (structured) payload.structuredContent = structured;
+      await bridge.app.updateModelContext(payload);
+      return true;
+    },
+    async askAiAboutSelection(promptText) {
+      if (!bridge.app || !bridge.canMessage()) return false;
+      const result = await bridge.app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: promptText }],
+      });
+      return !(result && result.isError);
+    },
+  });
+}
