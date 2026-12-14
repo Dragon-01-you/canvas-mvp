@@ -28,9 +28,28 @@ import {
   upsertEdge,
   removeNodes,
   removeEdges,
+  getNode,
+  newId,
+  createTextNode,
+  createGroupNode,
+  createEdge,
+  nodesInGroup,
+  SIDES,
+  PERMISSION_MODES,
+  FRONTIER_STATUSES,
+  ARCHIVE_TIERS,
+  EDGE_SEMANTICS,
+  EDGE_STRENGTHS,
+  ROLES,
 } from "./src/core/canvas-store.js";
-import { buildSixZoneTemplate } from "./src/core/layout.js";
-import { analyzeCanvas } from "./src/core/detective.js";
+import {
+  buildSixZoneTemplate,
+  buildAnchorSeed,
+  placeRelativeSlot,
+  autoSides,
+  snap8,
+} from "./src/core/layout.js";
+import { analyzeCanvas, formatGrowthLogEntry } from "./src/core/detective.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_HTML_PATH = path.join(HERE, "dist", "app.html");
@@ -42,6 +61,32 @@ const IMPORT_TEXT_LIMIT = 1 * 1024 * 1024;
 const TEXT_LIMIT = 100000;
 const INLINE_DATA_LIMIT = 700000;
 const ASSET_DIR = "assets";
+
+/** 服务端硬预算：提示词只是建议，这里是真正拦得住的那道闸。 */
+const HARD_BUDGET = Object.freeze({ maxCards: 5, maxConclusions: 2, maxCharsPerCard: 120 });
+
+/** 折起抽屉收成的高度。 */
+const FOLDED_DRAWER_HEIGHT = 56;
+
+/** 连线语义对应的官方标签（写在 JSON Canvas 官方 label 键里，不写进节点正文）。 */
+const SEMANTIC_LABELS = Object.freeze({
+  cause: "因为",
+  derive: "所以",
+  support: "支持",
+  contradict: "反例",
+  pending: "待定",
+  source: "来源",
+});
+
+/** 每种语义默认的线型，避免出现「实线表示待定」这种自相矛盾的画法。 */
+const SEMANTIC_STRENGTH = Object.freeze({
+  cause: "solid",
+  derive: "solid",
+  support: "solid",
+  contradict: "dotted",
+  pending: "dashed",
+  source: "dotted",
+});
 
 const IMAGE_MIME = {
   ".png": "image/png",
@@ -177,26 +222,68 @@ async function readCanvas(target) {
   return { canvas, meta, mtimeMs: stat.mtimeMs, exists: true };
 }
 
-async function writeCanvas(target, canvas, meta) {
+/** 成长日志：与 .canvas 同目录同名的第三个文件（<name>.log.md）。 */
+function logMdPathOf(target) {
+  return `${target.replace(/\.canvas$/i, "")}.log.md`;
+}
+
+/**
+ * 同目录三文件配对之一：向 <name>.log.md 追加一条确定性成长记录。
+ * 首次创建时补一行标题，之后只追加，不改写历史。
+ */
+async function appendGrowthLog(target, entry) {
+  const logPath = logMdPathOf(target);
+  try {
+    await fs.mkdir(path.dirname(logPath), { recursive: true });
+    let exists = true;
+    try {
+      await fs.access(logPath);
+    } catch {
+      exists = false;
+    }
+    const line = formatGrowthLogEntry(entry);
+    if (!exists) {
+      const name = path.basename(logPath).replace(/\.log\.md$/i, "");
+      await fs.appendFile(logPath, `# 成长记录｜${name}\n\n${line}`, "utf8");
+    } else {
+      await fs.appendFile(logPath, line, "utf8");
+    }
+  } catch (err) {
+    // 日志失败不影响画布本身已落盘的结果，但必须能在 stderr 里查到。
+    console.error(`[canvas-mvp] 成长日志追加失败：${err && err.message}`);
+  }
+}
+
+async function writeCanvas(target, canvas, meta, growth = null) {
   const clean = cleanStandardCanvas(canvas);
   const cleanMeta = reconcileMeta(clean, meta);
   await writeFileAtomic(target, `${JSON.stringify(clean, null, 2)}\n`);
   await writeFileAtomic(`${target}.meta.json`, `${JSON.stringify(cleanMeta, null, 2)}\n`);
+  if (growth) await appendGrowthLog(target, growth);
   const stat = await fs.stat(target);
-  return { mtimeMs: stat.mtimeMs, canvas: clean, meta: cleanMeta };
+  return {
+    mtimeMs: stat.mtimeMs,
+    canvas: clean,
+    meta: cleanMeta,
+    files: {
+      canvas: relOf(target),
+      meta: relOf(`${target}.meta.json`),
+      log: relOf(logMdPathOf(target)),
+    },
+  };
 }
 
 /** 时间戳守卫：外部改过就另存 .conflict.canvas，绝不覆盖原文件。 */
-async function guardedWrite(target, canvas, meta, expectedMtimeMs) {
+async function guardedWrite(target, canvas, meta, expectedMtimeMs, growth = null) {
   const stat = await statSafe(target);
   const current = stat ? stat.mtimeMs : 0;
   if (typeof expectedMtimeMs === "number" && Number.isFinite(expectedMtimeMs)
     && Math.abs(current - expectedMtimeMs) > 2) {
     const conflictPath = `${target.replace(/\.canvas$/i, "")}.conflict.canvas`;
-    const written = await writeCanvas(conflictPath, canvas, meta);
+    const written = await writeCanvas(conflictPath, canvas, meta, null);
     return { saved: false, conflict: true, conflictPath, latestMtimeMs: current, ...written };
   }
-  const written = await writeCanvas(target, canvas, meta);
+  const written = await writeCanvas(target, canvas, meta, growth);
   return { saved: true, conflict: false, conflictPath: "", latestMtimeMs: written.mtimeMs, ...written };
 }
 
@@ -218,9 +305,50 @@ function fail(message) {
   return { content: [textBlock(message)], isError: true };
 }
 
-function detectiveOf(canvas) {
-  const result = analyzeCanvas(canvas, {});
+function detectiveOf(canvas, meta) {
+  const result = analyzeCanvas(canvas, {}, meta || null);
   return { ...result.snapshot, questions: result.questions };
+}
+
+/** 卡片首行标题，给状态摘要与提案摘要共用。 */
+function firstLineOf(node) {
+  const line = String(node?.text || node?.label || node?.file || "").split("\n").find((s) => s.trim());
+  const text = String(line || "").replace(/^#+\s*/, "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+}
+
+/** 按码位计正文长度：中文一个字算 1，不让半个表情或代理对逃过预算。 */
+function charLen(text) {
+  return Array.from(String(text ?? "")).length;
+}
+
+/** 锁卡红线：任何执行分支碰到 locked: true 的节点都直接抛错，不做任何写入。 */
+function assertUnlocked(meta, id) {
+  const entry = meta && meta.nodesMeta ? meta.nodesMeta[id] : null;
+  if (entry && entry.locked === true) {
+    throw new Error(`节点 ${id} 已被本人锁定（locked: true），机器人不得改写或删除。请先由人自己解锁。`);
+  }
+}
+
+/** 从节点载荷里挑出允许落进扩展元数据的字段（不会写进 .canvas）。 */
+function nodeMetaPatchOf(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  if (ROLES.includes(raw.role)) out.role = raw.role;
+  if (raw.isFocus === true) out.isFocus = true;
+  if (FRONTIER_STATUSES.includes(raw.frontierStatus)) out.frontierStatus = raw.frontierStatus;
+  if (typeof raw.frontierId === "string" && raw.frontierId) out.frontierId = raw.frontierId;
+  if (Array.isArray(raw.dependsOn)) out.dependsOn = raw.dependsOn.filter((id) => typeof id === "string" && id);
+  if (typeof raw.recommended === "boolean") out.recommended = raw.recommended;
+  if (typeof raw.foldedGroupId === "string") out.foldedGroupId = raw.foldedGroupId;
+  if (ARCHIVE_TIERS.includes(raw.archiveTier)) out.archiveTier = raw.archiveTier;
+  if (raw.origin && typeof raw.origin === "object") {
+    out.origin = { kind: String(raw.origin.kind || "ai"), ref: String(raw.origin.ref || "") };
+  }
+  if (typeof raw.locked === "boolean") out.locked = raw.locked;
+  if (typeof raw.verifiedAt === "string") out.verifiedAt = raw.verifiedAt;
+  if (typeof raw.stale === "boolean") out.stale = raw.stale;
+  return out;
 }
 
 function summaryLine(canvasPath, data, detective) {
@@ -297,9 +425,11 @@ registerAppTool(
   "open_canvas",
   {
     title: "教学工作画布",
-    description: "在右侧辅助栏打开工作区里的 .canvas 教学工作画布，返回画布摘要与侦探快照。",
+    description: "在右侧辅助栏打开工作区里的 .canvas 教学工作画布，返回画布摘要与侦探快照。画布文件还不存在时不写盘，只返回 1 张问题锚点卡的单锚点起手建议（不再默认铺六分区）。",
     inputSchema: {
       canvasPath: z.string().optional().describe("画布路径，可相对工作区根目录；省略则打开默认实战测试画布"),
+      title: z.string().optional().describe("仅当画布文件不存在时生效：问题锚点卡的标题"),
+      criteria: z.array(z.string()).optional().describe("仅当画布文件不存在时生效：锚点卡上「判定通过的条件」若干条"),
     },
     _meta: {
       ...APP_META,
@@ -313,7 +443,7 @@ registerAppTool(
       const target = resolveCanvasPath(args && args.canvasPath);
       const data = await readCanvas(target);
       const canvasPath = relOf(target);
-      const detective = detectiveOf(data.canvas);
+      const detective = detectiveOf(data.canvas, data.meta);
       const summary = makeSummary(data.canvas);
       const structured = {
         canvasPath,
@@ -327,6 +457,12 @@ registerAppTool(
       if (inline.length < INLINE_DATA_LIMIT) {
         structured.initialData = { canvas: data.canvas, meta: data.meta };
       }
+      // 画布文件还不存在时，不偷偷写盘，只交出「单锚点起手」的建议稿，由人决定要不要落。
+      if (!data.exists) {
+        const seed = buildAnchorSeed(args && args.title, args && args.criteria);
+        structured.seed = seed;
+        structured.initialData = { canvas: { nodes: seed.nodes, edges: seed.edges }, meta: seed.meta };
+      }
       await appendLog({
         kind: "open",
         canvasPath,
@@ -334,8 +470,11 @@ registerAppTool(
         edgeCount: summary.edgeCount,
         alerts: detective.alerts.map((a) => a.code),
       });
+      const head = data.exists
+        ? summaryLine(canvasPath, data, detective)
+        : `画布 ${canvasPath} 还不存在（未写盘）。已备好单锚点起手稿：1 张问题锚点卡，不铺六分区。用 apply_layout_ops 落第一笔。`;
       return {
-        content: [textBlock(summaryLine(canvasPath, data, detective))],
+        content: [textBlock(head)],
         structuredContent: structured,
       };
     } catch (err) {
@@ -349,12 +488,12 @@ registerAppTool(
   "patch_canvas_nodes",
   {
     title: "改画布节点",
-    description: "按 ID 增改删画布节点并同步扩展元数据；写盘前校验修改时间戳，冲突时另存不覆盖。",
+    description: "按 ID 增改删画布节点并同步扩展元数据；写盘前校验修改时间戳，冲突时另存不覆盖。已锁定（locked: true）的节点一律物理拒写，删也不行。",
     inputSchema: {
       canvasPath: z.string().optional().describe("画布路径，省略则用默认画布"),
-      upsertNodes: z.array(z.record(z.any())).optional().describe("要新增或更新的节点数组，字段同 JSON Canvas 1.0"),
-      deleteNodeIds: z.array(z.string()).optional().describe("要删除的节点 ID"),
-      nodesMetaPatch: z.record(z.any()).optional().describe("按节点 ID 合并的扩展元数据，如 role"),
+      upsertNodes: z.array(z.record(z.any())).optional().describe("要新增或更新的节点数组，字段同 JSON Canvas 1.0；可另带 role、frontierStatus 等扩展字段，只会落进 meta"),
+      deleteNodeIds: z.array(z.string()).optional().describe("要删除的节点 ID（锁卡会被拒绝）"),
+      nodesMetaPatch: z.record(z.any()).optional().describe("按节点 ID 合并的扩展元数据，如 role、locked"),
       expectedMtimeMs: z.number().optional().describe("前端读到的文件时间戳，用于防覆盖"),
     },
     _meta: APP_META,
@@ -364,11 +503,15 @@ registerAppTool(
       const target = resolveCanvasPath(args && args.canvasPath);
       const data = await readCanvas(target);
       const touched = [];
+      const deleteIds = (args && args.deleteNodeIds) || [];
+      for (const id of deleteIds) assertUnlocked(data.meta, id);
       for (const raw of (args && args.upsertNodes) || []) {
+        const existing = raw && raw.id ? getNode(data.canvas, raw.id) : null;
+        // 改写已存在的锁卡：无论什么权限都拒，锁只由人自己解。
+        if (existing) assertUnlocked(data.meta, existing.id);
         const node = upsertNode(data.canvas, raw);
         const entry = { ...(data.meta.nodesMeta[node.id] || {}) };
-        if (raw && ["card", "frameless-title", "frameless-media"].includes(raw.role)) entry.role = raw.role;
-        if (raw && raw.isFocus === true) entry.isFocus = true;
+        for (const [key, value] of Object.entries(nodeMetaPatchOf(raw))) entry[key] = value;
         if (Object.keys(entry).length) data.meta.nodesMeta[node.id] = entry;
         touched.push(node.id);
       }
@@ -382,7 +525,12 @@ registerAppTool(
       for (const id of removed.removedEdges) delete data.meta.edgesMeta[id];
 
       const expected = typeof (args && args.expectedMtimeMs) === "number" ? args.expectedMtimeMs : data.mtimeMs;
-      const result = await guardedWrite(target, data.canvas, data.meta, expected);
+      const result = await guardedWrite(target, data.canvas, data.meta, expected, {
+        action: "改画布节点",
+        changedNodes: touched.length + removed.removedNodes.length,
+        at: new Date().toISOString(),
+        note: `更新 ${touched.length} 张 / 删除 ${removed.removedNodes.length} 张`,
+      });
       const canvasPath = relOf(target);
 
       if (result.conflict) {
@@ -459,7 +607,12 @@ registerAppTool(
       }
       const removed = removeEdges(data.canvas, (args && args.deleteEdgeIds) || []);
       const expected = typeof (args && args.expectedMtimeMs) === "number" ? args.expectedMtimeMs : data.mtimeMs;
-      const result = await guardedWrite(target, data.canvas, data.meta, expected);
+      const result = await guardedWrite(target, data.canvas, data.meta, expected, {
+        action: "改画布连线",
+        changedNodes: 0,
+        at: new Date().toISOString(),
+        note: `连线更新 ${touched.length} 条 / 删除 ${removed.removedEdges.length} 条`,
+      });
       const canvasPath = relOf(target);
 
       if (result.conflict) {
@@ -491,7 +644,7 @@ registerAppTool(
           nodeCount: summary.nodeCount,
           edgeCount: summary.edgeCount,
           aiHighlightIds: [],
-          detective: detectiveOf(result.canvas),
+          detective: detectiveOf(result.canvas, result.meta),
         },
       };
     } catch (err) {
@@ -505,7 +658,7 @@ registerAppTool(
   "apply_six_zone_template",
   {
     title: "铺开六分区母版",
-    description: "往画布铺开 G0 导航条与区 1~区 5 标准解题骨架，可选在旁边追加或清空后重铺。",
+    description: "按需手动铺开 G0 导航条与区 1~区 5 标准解题骨架（新建画布默认不再自动铺）。可选在旁边追加或清空后重铺。",
     inputSchema: {
       canvasPath: z.string().optional().describe("画布路径，省略则用默认画布"),
       mode: z.enum(["append", "reset"]).optional().describe("append 在旁边追加（默认），reset 清空后重铺"),
@@ -529,7 +682,12 @@ registerAppTool(
       Object.assign(meta.nodesMeta, tpl.meta.nodesMeta);
       Object.assign(meta.edgesMeta, tpl.meta.edgesMeta);
 
-      const result = await guardedWrite(target, canvas, meta, data.mtimeMs);
+      const result = await guardedWrite(target, canvas, meta, data.mtimeMs, {
+        action: "铺开六分区母版",
+        changedNodes: tpl.nodes.length,
+        at: new Date().toISOString(),
+        note: `模式 ${mode}`,
+      });
       const canvasPath = relOf(target);
       if (result.conflict) {
         await appendLog({ kind: "conflict", canvasPath, tool: "apply_six_zone_template" });
@@ -545,7 +703,7 @@ registerAppTool(
       }
 
       const summary = makeSummary(result.canvas);
-      const detective = detectiveOf(result.canvas);
+      const detective = detectiveOf(result.canvas, result.meta);
       await appendLog({ kind: "template", canvasPath, mode, nodeCount: summary.nodeCount });
       return {
         content: [textBlock(`六分区母版已铺开：${summary.groupCount} 个分区，${summary.cards} 张起始卡。`)],
@@ -580,7 +738,7 @@ registerAppTool(
     try {
       const target = resolveCanvasPath(args && args.canvasPath);
       const data = await readCanvas(target);
-      const result = analyzeCanvas(data.canvas, {});
+      const result = analyzeCanvas(data.canvas, {}, data.meta);
       const canvasPath = relOf(target);
       const snap = { ...result.snapshot, questions: result.questions };
       const lines = [
@@ -628,7 +786,7 @@ registerAppTool(
           meta: data.meta,
           mtimeMs: data.mtimeMs,
           summary,
-          detective: detectiveOf(data.canvas),
+          detective: detectiveOf(data.canvas, data.meta),
         },
       };
     } catch (err) {
@@ -642,7 +800,7 @@ registerAppTool(
   "app_save_canvas",
   {
     title: "存整张画布",
-    description: "按时间戳守卫写盘：外部改过就生成 .conflict.canvas，绝不覆盖原文件。",
+    description: "按时间戳守卫写盘：外部改过就生成 .conflict.canvas，绝不覆盖原文件。写盘同时向同目录 .log.md 追加一条成长记录。",
     inputSchema: {
       canvasPath: z.string().optional().describe("画布路径，省略则用默认画布"),
       canvas: z.record(z.any()).describe("完整画布对象，含 nodes 与 edges"),
@@ -655,7 +813,12 @@ registerAppTool(
     try {
       if (!args || !args.canvas) return fail("缺少 canvas 参数");
       const target = resolveCanvasPath(args.canvasPath);
-      const result = await guardedWrite(target, args.canvas, args.meta || createEmptyMeta(), args.expectedMtimeMs);
+      const nodeCount = Array.isArray(args.canvas.nodes) ? args.canvas.nodes.length : 0;
+      const result = await guardedWrite(target, args.canvas, args.meta || createEmptyMeta(), args.expectedMtimeMs, {
+        action: "人手动保存整张画布",
+        changedNodes: nodeCount,
+        at: new Date().toISOString(),
+      });
       const canvasPath = relOf(target);
 
       if (result.conflict) {
@@ -674,7 +837,7 @@ registerAppTool(
       }
 
       const summary = makeSummary(result.canvas);
-      const detective = detectiveOf(result.canvas);
+      const detective = detectiveOf(result.canvas, result.meta);
       await appendLog({ kind: "save", canvasPath, nodeCount: summary.nodeCount, edgeCount: summary.edgeCount });
       return {
         content: [textBlock(`已保存 ${canvasPath}：${summary.nodeCount} 节点 · ${summary.edgeCount} 连线`)],
@@ -923,7 +1086,654 @@ registerAppTool(
           meta: data.meta,
           mtimeMs: data.mtimeMs,
           summary,
-          detective: detectiveOf(data.canvas),
+          detective: detectiveOf(data.canvas, data.meta),
+        },
+      };
+    } catch (err) {
+      return fail(err.message || String(err));
+    }
+  },
+);
+
+// —— 编排层新接口：只读状态摘要 + 原子批处理 ——
+
+/** 拼出 canvas_state 的返回体：只读，不写盘、不写日志。 */
+function buildCanvasState(canvasPath, data) {
+  const meta = data.meta;
+  const nodes = data.canvas.nodes || [];
+  const metaOf = (id) => (meta.nodesMeta[id] && typeof meta.nodesMeta[id] === "object" ? meta.nodesMeta[id] : {});
+  const anchors = nodes.filter((n) => metaOf(n.id).role === "anchor").map((n) => n.id);
+  const frontier = nodes
+    .filter((n) => metaOf(n.id).frontierStatus === "frontier")
+    .map((n) => ({ id: n.id, question: firstLineOf(n), recommended: metaOf(n.id).recommended === true }));
+  const blockedCount = nodes.filter((n) => metaOf(n.id).frontierStatus === "blocked").length;
+  const spine = nodes.filter((n) => metaOf(n.id).role === "spine").map((n) => n.id);
+  const drawers = nodes
+    .filter((n) => n.type === "group" && metaOf(n.id).archiveTier === "half")
+    .map((g) => ({
+      id: g.id,
+      label: String(g.label || ""),
+      count: nodes.filter((n) => n.id !== g.id && metaOf(n.id).foldedGroupId === g.id).length,
+    }));
+  const alerts = analyzeCanvas(data.canvas, {}, meta).snapshot.alerts.map((a) => a.code);
+  return {
+    canvasPath,
+    mtimeMs: data.mtimeMs,
+    permissionMode: meta.permissionMode,
+    anchors,
+    frontier,
+    blockedCount,
+    spine,
+    drawers,
+    pendingProposals: meta.proposals.length,
+    budget: { ...HARD_BUDGET },
+    alerts,
+  };
+}
+
+server.registerTool(
+  "canvas_state",
+  {
+    title: "读画布状态摘要",
+    description: [
+      "只读返回一张画布的编排状态：问题锚点、当前待定前沿卡、受阻数、主干卡、半折抽屉、待审提案数、本轮剩余预算与侦探告警。",
+      "调用它比读全量节点便宜，先用它决定下一步，再动 apply_layout_ops。",
+      "预算由服务端强制：单轮最多 5 张新卡、结论卡最多 2 张、单卡正文最多 120 字；本工具不写盘、不写日志。",
+    ].join(""),
+    inputSchema: {
+      canvasPath: z.string().optional().describe("画布路径，省略则用默认画布"),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async (args) => {
+    try {
+      const target = resolveCanvasPath(args && args.canvasPath);
+      const data = await readCanvas(target);
+      const state = buildCanvasState(relOf(target), data);
+      const lines = [
+        `画布 ${state.canvasPath}｜权限 ${state.permissionMode}｜锚点 ${state.anchors.length} 张｜待定前沿 ${state.frontier.length} 张｜受阻 ${state.blockedCount} 张`,
+        `主干 ${state.spine.length} 张｜抽屉 ${state.drawers.length} 个｜待审提案 ${state.pendingProposals} 条`,
+        `预算：单轮 ≤${state.budget.maxCards} 张卡 · ≤${state.budget.maxConclusions} 张结论 · 单卡 ≤${state.budget.maxCharsPerCard} 字`,
+        state.alerts.length ? `告警：${state.alerts.join("、")}` : "告警：未触发",
+      ];
+      return { content: [textBlock(lines.join("\n"))], structuredContent: state };
+    } catch (err) {
+      return fail(err.message || String(err));
+    }
+  },
+);
+
+/** 预算闸门：超一条就整批拒绝，绝不写半张。 */
+function assertWithinBudget(ops) {
+  let cards = 0;
+  let conclusions = 0;
+  let longest = 0;
+  let longestNote = "";
+  ops.forEach((op, index) => {
+    const kind = String(op && op.op ? op.op : "");
+    if (kind === "addCard" || kind === "addConclusion") {
+      cards += 1;
+      const role = ROLES.includes(op.role) ? op.role : "card";
+      if (kind === "addConclusion" || role === "spine" || role === "card") conclusions += 1;
+    }
+    if (kind === "addCard" || kind === "addConclusion" || kind === "updateCard" || kind === "proposeEdit") {
+      const len = charLen(op.text);
+      if (len > longest) {
+        longest = len;
+        longestNote = `第 ${index + 1} 个 ${kind}`;
+      }
+    }
+  });
+  if (cards > HARD_BUDGET.maxCards) {
+    throw new Error(`本轮要新增 ${cards} 张卡，超过单轮 ${HARD_BUDGET.maxCards} 张硬上限，整批拒绝：一张都没写。请拆成多轮，或先把草稿折进抽屉。`);
+  }
+  if (conclusions > HARD_BUDGET.maxConclusions) {
+    throw new Error(`本轮要落 ${conclusions} 张结论卡（role 为 spine 或 card，或 addConclusion），超过单轮 ${HARD_BUDGET.maxConclusions} 张硬上限，整批拒绝：一张都没写。结论一次给太多，人会全部接受或全部拒绝。`);
+  }
+  if (longest > HARD_BUDGET.maxCharsPerCard) {
+    throw new Error(`${longestNote} 正文 ${longest} 字，超过单卡 ${HARD_BUDGET.maxCharsPerCard} 字硬上限，整批拒绝：一张都没写。请先拆成两张卡，或把细节折进抽屉。`);
+  }
+}
+
+function resolveGroupForFold(canvas, into) {
+  const nodes = canvas.nodes || [];
+  const key = typeof into === "string" ? into.trim() : "";
+  if (!key) return null;
+  const byId = nodes.find((n) => n.type === "group" && n.id === key);
+  if (byId) return byId;
+  const byLabel = nodes.find((n) => n.type === "group" && String(n.label || "").trim() === key);
+  return byLabel || null;
+}
+
+/**
+ * 分组框展开后的高度：按真正落在框内的子卡重算。
+ * 折叠不动子卡坐标，所以框内没子卡时退回 420 这个干净高度，不做任何推断。
+ */
+function contentHeightOf(canvas, group) {
+  const children = nodesInGroup(canvas, group.id);
+  if (!children.length) return 420;
+  let bottom = -Infinity;
+  for (const child of children) bottom = Math.max(bottom, child.y + child.height);
+  return Math.max(200, snap8(bottom - group.y + 20));
+}
+
+/** 把一批操作按类型数一遍，只用于成长日志与回复摘要。 */
+function summarizeOps(ops) {
+  const counts = new Map();
+  for (const op of ops) {
+    const kind = String(op && op.op ? op.op : "未知");
+    counts.set(kind, (counts.get(kind) || 0) + 1);
+  }
+  return [...counts.entries()].map(([kind, n]) => `${kind}×${n}`).join("、");
+}
+
+function emptyDiff() {
+  return {
+    addedNodes: [],
+    updatedNodes: [],
+    addedEdges: [],
+    folded: [],
+    unfolded: [],
+    locked: [],
+    unlocked: [],
+    rejectedNodes: [],
+    decided: "",
+    unlockedFrontier: [],
+    proposals: [],
+    acceptedProposals: [],
+    rejectedProposals: [],
+    skipped: [],
+  };
+}
+
+/**
+ * 在一份内存画布上按顺序跑完所有操作。
+ * 任何一条硬性拒绝都直接抛错，由调用方在写盘之前整体放弃，绝不写半批。
+ */
+function applyOps(canvas, meta, ops, actor) {
+  const diff = emptyDiff();
+  const mode = meta.permissionMode;
+  const robot = actor !== "human";
+  const skip = (index, op, reason) => diff.skipped.push({ index: index + 1, op, reason });
+  const sideFor = (op, sides) => (SIDES.includes(op.fromSide) ? op.fromSide : sides.fromSide);
+  const targetSideFor = (op, sides) => (SIDES.includes(op.toSide) ? op.toSide : sides.toSide);
+
+  ops.forEach((rawOp, index) => {
+    const op = rawOp && typeof rawOp === "object" ? rawOp : {};
+    const kind = String(op.op || "");
+    const at = `第 ${index + 1} 个操作`;
+
+    switch (kind) {
+      case "addCard":
+      case "addConclusion": {
+        if (robot && mode === "step_intercept" && op.allow !== true) {
+          skip(index, kind, "逐步拦截模式：机器人新增卡要先经人确认，本张未落");
+          return;
+        }
+        const text = String(op.text ?? "").trim();
+        if (!text) throw new Error(`${at}（${kind}）缺少 text`);
+        if (op.id && getNode(canvas, String(op.id))) {
+          throw new Error(`${at}（${kind}）给的 id 与现有节点重复：${op.id}`);
+        }
+        const width = Number(op.width) > 0 ? Number(op.width) : 360;
+        const height = Number(op.height) > 0 ? Number(op.height) : 200;
+        let x;
+        let y;
+        if (typeof op.x === "number" && typeof op.y === "number") {
+          x = snap8(op.x);
+          y = snap8(op.y);
+        } else {
+          const slot = placeRelativeSlot(canvas, {
+            anchorId: typeof op.anchorId === "string" ? op.anchorId : "",
+            direction: op.direction,
+            width,
+            height,
+          });
+          x = slot.x;
+          y = slot.y;
+        }
+        const node = createTextNode({
+          id: op.id ? String(op.id) : undefined,
+          x, y, width, height, text, color: op.color,
+        });
+        canvas.nodes.push(node);
+        const entry = {
+          role: ROLES.includes(op.role) ? op.role : (kind === "addConclusion" ? "spine" : "card"),
+          archiveTier: ARCHIVE_TIERS.includes(op.archiveTier) ? op.archiveTier : "open",
+          origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
+        };
+        if (FRONTIER_STATUSES.includes(op.frontierStatus)) entry.frontierStatus = op.frontierStatus;
+        if (typeof op.frontierId === "string" && op.frontierId) entry.frontierId = op.frontierId;
+        if (Array.isArray(op.dependsOn)) {
+          entry.dependsOn = op.dependsOn.filter((id) => typeof id === "string" && id);
+        }
+        if (typeof op.recommended === "boolean") entry.recommended = op.recommended;
+        if (typeof op.locked === "boolean") entry.locked = op.locked;
+        meta.nodesMeta[node.id] = entry;
+        diff.addedNodes.push(node.id);
+        return;
+      }
+
+      case "addGroup": {
+        if (robot && mode === "step_intercept" && op.allow !== true) {
+          skip(index, kind, "逐步拦截模式：机器人新建分组要先经人确认，本组未落");
+          return;
+        }
+        if (op.id && getNode(canvas, String(op.id))) {
+          throw new Error(`${at}（addGroup）给的 id 与现有节点重复：${op.id}`);
+        }
+        const width = Number(op.width) > 0 ? Number(op.width) : 520;
+        const height = Number(op.height) > 0 ? Number(op.height) : 420;
+        let x;
+        let y;
+        if (typeof op.x === "number" && typeof op.y === "number") {
+          x = snap8(op.x);
+          y = snap8(op.y);
+        } else {
+          const slot = placeRelativeSlot(canvas, {
+            anchorId: typeof op.anchorId === "string" ? op.anchorId : "",
+            direction: op.direction || "drawer",
+            width,
+            height,
+          });
+          x = slot.x;
+          y = slot.y;
+        }
+        const group = createGroupNode({
+          id: op.id ? String(op.id) : undefined,
+          x, y, width, height,
+          label: String(op.label || "过程草稿"),
+          color: op.color,
+        });
+        canvas.nodes.push(group);
+        meta.nodesMeta[group.id] = {
+          archiveTier: ARCHIVE_TIERS.includes(op.archiveTier) ? op.archiveTier : "open",
+          origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
+        };
+        diff.addedNodes.push(group.id);
+        return;
+      }
+
+      case "connect": {
+        if (robot && mode === "step_intercept" && op.allow !== true) {
+          skip(index, kind, "逐步拦截模式：机器人连线要先经人确认，本线未落");
+          return;
+        }
+        const from = getNode(canvas, String(op.fromNode || ""));
+        const to = getNode(canvas, String(op.toNode || ""));
+        if (!from || !to) {
+          throw new Error(`${at}（connect）端点不存在：${op.fromNode || "空"} → ${op.toNode || "空"}`);
+        }
+        const semantic = EDGE_SEMANTICS.includes(op.semantic) ? op.semantic : "pending";
+        const strength = EDGE_STRENGTHS.includes(op.strength) ? op.strength : SEMANTIC_STRENGTH[semantic];
+        if (op.id && (canvas.edges || []).some((e) => e.id === String(op.id))) {
+          throw new Error(`${at}（connect）给的 id 与现有连线重复：${op.id}`);
+        }
+        const sides = autoSides(from, to);
+        const edge = createEdge({
+          id: op.id ? String(op.id) : undefined,
+          fromNode: from.id,
+          toNode: to.id,
+          fromSide: sideFor(op, sides),
+          toSide: targetSideFor(op, sides),
+          fromEnd: op.fromEnd,
+          toEnd: op.toEnd || "arrow",
+          color: op.color,
+          label: typeof op.label === "string" && op.label ? op.label : SEMANTIC_LABELS[semantic],
+        });
+        if (!edge) throw new Error(`${at}（connect）连线结构不合法`);
+        canvas.edges.push(edge);
+        meta.edgesMeta[edge.id] = {
+          route: strength === "solid" ? "ortho" : "curve",
+          semantic,
+          strength,
+        };
+        diff.addedEdges.push(edge.id);
+        return;
+      }
+
+      case "fold": {
+        const ids = (Array.isArray(op.nodeIds) ? op.nodeIds : []).filter((id) => typeof id === "string" && id);
+        if (!ids.length) throw new Error(`${at}（fold）缺少 nodeIds`);
+        const group = resolveGroupForFold(canvas, op.into);
+        if (!group) {
+          throw new Error(`${at}（fold）找不到折叠容器：${op.into || "未指定"}。先用 addGroup 建抽屉，再用 into 指向它的 id 或标题。`);
+        }
+        for (const id of ids) {
+          const node = getNode(canvas, id);
+          if (!node) throw new Error(`${at}（fold）找不到节点：${id}`);
+          if (id === group.id) throw new Error(`${at}（fold）不能把分组折进它自己：${id}`);
+          assertUnlocked(meta, id);
+          meta.nodesMeta[id] = {
+            ...(meta.nodesMeta[id] || {}),
+            foldedGroupId: group.id,
+            archiveTier: "half",
+          };
+          diff.folded.push(id);
+        }
+        // 抽屉高度收成 56，节点 id 与坐标一概不动：折的是视野，不是内容。
+        group.height = FOLDED_DRAWER_HEIGHT;
+        meta.nodesMeta[group.id] = { ...(meta.nodesMeta[group.id] || {}), archiveTier: "half" };
+        return;
+      }
+
+      case "unfold": {
+        const ids = (Array.isArray(op.nodeIds) ? op.nodeIds : []).filter((id) => typeof id === "string" && id);
+        if (!ids.length) throw new Error(`${at}（unfold）缺少 nodeIds`);
+        const touchedGroups = new Set();
+        for (const id of ids) {
+          const node = getNode(canvas, id);
+          if (!node) throw new Error(`${at}（unfold）找不到节点：${id}`);
+          assertUnlocked(meta, id);
+          const entry = { ...(meta.nodesMeta[id] || {}) };
+          if (entry.foldedGroupId) touchedGroups.add(entry.foldedGroupId);
+          delete entry.foldedGroupId;
+          entry.archiveTier = "open";
+          meta.nodesMeta[id] = entry;
+          diff.unfolded.push(id);
+        }
+        for (const gid of touchedGroups) {
+          const group = getNode(canvas, gid);
+          if (!group || group.type !== "group") continue;
+          const stillFolded = (canvas.nodes || []).some(
+            (n) => n.id !== gid && (meta.nodesMeta[n.id] || {}).foldedGroupId === gid,
+          );
+          if (stillFolded) continue;
+          group.height = contentHeightOf(canvas, group);
+          meta.nodesMeta[gid] = { ...(meta.nodesMeta[gid] || {}), archiveTier: "open" };
+        }
+        return;
+      }
+
+      case "lock":
+      case "unlock": {
+        const id = String(op.nodeId || "");
+        if (!getNode(canvas, id)) throw new Error(`${at}（${kind}）找不到节点：${id || "空"}`);
+        meta.nodesMeta[id] = { ...(meta.nodesMeta[id] || {}), locked: kind === "lock" };
+        (kind === "lock" ? diff.locked : diff.unlocked).push(id);
+        return;
+      }
+
+      case "setPermission": {
+        if (!PERMISSION_MODES.includes(op.mode)) {
+          throw new Error(`${at}（setPermission）mode 不合法：${op.mode}，只能是 ${PERMISSION_MODES.join(" / ")}`);
+        }
+        if (robot && op.mode === "open" && meta.permissionMode !== "open") {
+          throw new Error(`${at}（setPermission）机器人不能自己把权限放开到 open，请由人在顶栏切换。`);
+        }
+        meta.permissionMode = op.mode;
+        diff.permissionMode = op.mode;
+        return;
+      }
+
+      case "decideFrontier": {
+        const id = String(op.nodeId || "");
+        const node = getNode(canvas, id);
+        if (!node) throw new Error(`${at}（decideFrontier）找不到节点：${id || "空"}`);
+        if ((meta.nodesMeta[id] || {}).locked === true) {
+          throw new Error(`${at}（decideFrontier）节点 ${id} 已经锁定，不能再拍板。`);
+        }
+        const entry = {
+          ...(meta.nodesMeta[id] || {}),
+          frontierStatus: "locked",
+          locked: true,
+        };
+        if (typeof op.frontierId === "string" && op.frontierId) entry.frontierId = op.frontierId;
+        meta.nodesMeta[id] = entry;
+        diff.locked.push(id);
+        diff.decided = id;
+        // 拍板后，前置全部已定的受阻卡自动升为当前前沿。
+        for (const other of canvas.nodes || []) {
+          if (other.id === id) continue;
+          const otherMeta = meta.nodesMeta[other.id];
+          if (!otherMeta || otherMeta.frontierStatus !== "blocked") continue;
+          const deps = Array.isArray(otherMeta.dependsOn) ? otherMeta.dependsOn : [];
+          // 没有前置的「受阻」卡数据本身矛盾，不去猜它该不该放开。
+          const ready = deps.length > 0 && deps.every((dep) => (meta.nodesMeta[dep] || {}).frontierStatus === "locked");
+          if (!ready) continue;
+          otherMeta.frontierStatus = "frontier";
+          diff.unlockedFrontier.push(other.id);
+        }
+        return;
+      }
+
+      case "rejectBranch": {
+        const id = String(op.nodeId || "");
+        if (!getNode(canvas, id)) throw new Error(`${at}（rejectBranch）找不到节点：${id || "空"}`);
+        assertUnlocked(meta, id);
+        const entry = { ...(meta.nodesMeta[id] || {}), frontierStatus: "rejected" };
+        if (op.into) {
+          const group = resolveGroupForFold(canvas, op.into);
+          if (!group) throw new Error(`${at}（rejectBranch）找不到废案分组：${op.into}`);
+          entry.foldedGroupId = group.id;
+          entry.archiveTier = "half";
+          group.height = FOLDED_DRAWER_HEIGHT;
+          meta.nodesMeta[group.id] = { ...(meta.nodesMeta[group.id] || {}), archiveTier: "half" };
+          diff.folded.push(id);
+        }
+        meta.nodesMeta[id] = entry;
+        diff.rejectedNodes.push(id);
+        return;
+      }
+
+      case "proposeEdit": {
+        const id = String(op.nodeId || "");
+        const node = getNode(canvas, id);
+        if (!node) throw new Error(`${at}（proposeEdit）找不到节点：${id || "空"}`);
+        assertUnlocked(meta, id);
+        const after = String(op.text ?? "").trim();
+        if (!after) throw new Error(`${at}（proposeEdit）缺少 text`);
+        meta.proposals.push({
+          id: newId(),
+          targetNodeId: id,
+          kind: typeof op.kind === "string" && op.kind ? op.kind : "rewrite",
+          summary: String(op.summary || `改写「${firstLineOf(node)}」`),
+          beforeText: String(node.text ?? node.label ?? ""),
+          afterText: after,
+          createdAt: new Date().toISOString(),
+          origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
+        });
+        diff.proposals.push(meta.proposals[meta.proposals.length - 1].id);
+        return;
+      }
+
+      case "updateCard": {
+        const id = String(op.nodeId || "");
+        const node = getNode(canvas, id);
+        if (!node) throw new Error(`${at}（updateCard）找不到节点：${id || "空"}`);
+        assertUnlocked(meta, id);
+        const text = String(op.text ?? "").trim();
+        if (!text) throw new Error(`${at}（updateCard）缺少 text`);
+        if (robot && mode === "step_intercept" && op.allow !== true) {
+          skip(index, kind, "逐步拦截模式：机器人改写旧卡要先经人确认，原文未动");
+          return;
+        }
+        if (robot && mode === "smart_guard") {
+          // 智能保护：改旧卡不直接覆盖，先出描图纸等人工点「印入」。
+          meta.proposals.push({
+            id: newId(),
+            targetNodeId: id,
+            kind: "rewrite",
+            summary: `改写「${firstLineOf(node)}」`,
+            beforeText: String(node.text ?? node.label ?? ""),
+            afterText: text,
+            createdAt: new Date().toISOString(),
+            origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
+          });
+          diff.proposals.push(meta.proposals[meta.proposals.length - 1].id);
+          return;
+        }
+        if (node.type === "text") node.text = text;
+        else if (node.type === "group") node.label = text;
+        else throw new Error(`${at}（updateCard）这张节点不是文本卡，改不了正文：${node.type}`);
+        diff.updatedNodes.push(id);
+        return;
+      }
+
+      case "resolveProposal": {
+        const pid = String(op.proposalId || "");
+        const idx = meta.proposals.findIndex((p) => p.id === pid);
+        if (idx < 0) throw new Error(`${at}（resolveProposal）找不到待审提案：${pid || "空"}`);
+        const decision = op.decision === "accept" ? "accept" : "reject";
+        if (decision === "accept" && robot && mode === "step_intercept") {
+          throw new Error(`${at}（resolveProposal）逐步拦截模式下提案只能由人点「印入」，机器人不能自己批。`);
+        }
+        const proposal = meta.proposals[idx];
+        if (decision === "reject") {
+          meta.proposals.splice(idx, 1);
+          diff.rejectedProposals.push(pid);
+          return;
+        }
+        const node = getNode(canvas, proposal.targetNodeId);
+        if (!node) {
+          meta.proposals.splice(idx, 1);
+          skip(index, kind, "目标节点已不存在，提案被清掉");
+          return;
+        }
+        assertUnlocked(meta, node.id);
+        if (node.type === "text") node.text = proposal.afterText;
+        else if (node.type === "group") node.label = proposal.afterText;
+        else {
+          meta.proposals.splice(idx, 1);
+          skip(index, kind, "目标节点不是文本卡，提案未套用");
+          return;
+        }
+        meta.proposals.splice(idx, 1);
+        diff.acceptedProposals.push(pid);
+        diff.updatedNodes.push(node.id);
+        return;
+      }
+
+      default:
+        throw new Error(`${at}类型不认识：${kind || "空"}。支持 addCard / addConclusion / addGroup / connect / fold / unfold / lock / unlock / setPermission / decideFrontier / rejectBranch / proposeEdit / updateCard / resolveProposal。`);
+    }
+  });
+
+  return diff;
+}
+
+server.registerTool(
+  "apply_layout_ops",
+  {
+    title: "原子提交编排操作",
+    description: [
+      "一次提交一组语义操作：服务端一次校验、一次写盘、返回 diff 与最新 mtime。任何一条不合法就整批拒绝，绝不写半批。",
+      "硬规矩（服务端强制，不靠提示词）：① 单轮最多新增 5 张卡，其中结论卡（role 为 spine 或 card，或 addConclusion）最多 2 张；② 任意单卡正文最多 120 字；③ 已锁定（locked: true）的节点一律物理拒写，删也不行；④ 写盘前校验 expectedMtimeMs，冲突直接拒，另存不覆盖。",
+      "支持操作：addCard（可用 anchorId + direction 自动算相对槽位，也可给 x/y）、addConclusion、addGroup、connect（带 semantic 与 strength，自动同步官方 label）、fold / unfold（只改 foldedGroupId 与 archiveTier，绝不删除节点 id）、lock / unlock、setPermission、decideFrontier（拍板后自动解锁前置已满足的受阻卡）、rejectBranch、proposeEdit、updateCard、resolveProposal。",
+      "权限语义：smart_guard 下机器人改写未锁旧卡只写进 proposals 等待人点「印入」；step_intercept 下机器人新增与改写一律先拦（可在单个操作里加 allow: true 明确放行）。人类操作请传 actor: \"human\"，可绕过配额但仍不能碰锁卡。",
+      "dryRun: true 时只试算不落盘：预算、权限、锁卡、mtime 全部照常校验，返回同一份 diff 供先看后提交，磁盘与成长日志一律不动。",
+    ].join(""),
+    inputSchema: {
+      canvasPath: z.string().optional().describe("画布路径，省略则用默认画布"),
+      expectedMtimeMs: z.number().optional().describe("上次读到的磁盘 mtime；与真实值不符则整批拒绝，防止覆盖别人刚改的内容"),
+      actor: z.enum(["human", "ai"]).optional().describe("谁在写，默认 ai；ai 受硬预算与权限约束"),
+      dryRun: z.boolean().optional().describe("只试算不落盘，默认 false；试算同样会拦预算、锁卡与 mtime 冲突"),
+      ops: z.array(z.record(z.any())).describe("操作数组，按顺序执行"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  async (args) => {
+    try {
+      const target = resolveCanvasPath(args && args.canvasPath);
+      const stat = await statSafe(target);
+      const currentMtime = stat ? stat.mtimeMs : 0;
+      const expected = args && args.expectedMtimeMs;
+      if (typeof expected === "number" && Number.isFinite(expected)) {
+        if (!stat) throw new Error(`画布还不存在，无法用 expectedMtimeMs 校验：${relOf(target)}`);
+        if (Math.abs(currentMtime - expected) > 2) {
+          throw new Error(`画布已被外部改动（磁盘 mtime ${currentMtime}，你提交的 expectedMtimeMs ${expected}），整批拒绝，一个字都没写。请重新调 canvas_state 取最新时间戳。`);
+        }
+      }
+      const data = await readCanvas(target);
+      const actor = args && args.actor === "human" ? "human" : "ai";
+      const ops = Array.isArray(args && args.ops) ? args.ops : [];
+      if (!ops.length) throw new Error("ops 为空：至少要给一个操作");
+      if (actor !== "human") assertWithinBudget(ops);
+
+      const diff = applyOps(data.canvas, data.meta, ops, actor);
+      const alerts = analyzeCanvas(data.canvas, {}, data.meta).snapshot.alerts.map((a) => a.code);
+
+      if (args && args.dryRun === true) {
+        return {
+          content: [textBlock(`试算完成（未写盘）：新增 ${diff.addedNodes.length} 个节点 · 改 ${diff.updatedNodes.length} 个 · 折起 ${diff.folded.length} 个 · 新提案 ${diff.proposals.length} 条。确认无误后再以 dryRun: false 提交。`)],
+          structuredContent: {
+            dryRun: true,
+            saved: false,
+            conflict: false,
+            canvasPath: relOf(target),
+            mtimeMs: data.mtimeMs,
+            permissionMode: data.meta.permissionMode,
+            diff,
+            budget: { ...HARD_BUDGET },
+            alerts,
+          },
+        };
+      }
+
+      const changedNodes = diff.addedNodes.length + diff.updatedNodes.length
+        + diff.folded.length + diff.unfolded.length + diff.rejectedNodes.length;
+      const notes = [];
+      if (diff.skipped.length) notes.push(`${diff.skipped.length} 个操作被权限拦下`);
+      if (diff.acceptedProposals.length) notes.push(`印入提案 ${diff.acceptedProposals.length} 条`);
+      if (diff.rejectedProposals.length) notes.push(`掀开提案 ${diff.rejectedProposals.length} 条`);
+      const result = await guardedWrite(target, data.canvas, data.meta, data.mtimeMs, {
+        action: `批量编排：${summarizeOps(ops)}`,
+        changedNodes,
+        alerts,
+        at: new Date().toISOString(),
+        note: notes.join("；"),
+      });
+      const canvasPath = relOf(target);
+
+      if (result.conflict) {
+        await appendLog({ kind: "conflict", canvasPath, tool: "apply_layout_ops", conflictPath: relOf(path.resolve(result.conflictPath)) });
+        return {
+          content: [textBlock(`写盘瞬间发现画布被外部改动，已另存到 ${relOf(path.resolve(result.conflictPath))}，原文件未动。请重新读状态再提交。`)],
+          structuredContent: {
+            saved: false,
+            conflict: true,
+            canvasPath,
+            conflictPath: relOf(path.resolve(result.conflictPath)),
+            latestMtimeMs: result.latestMtimeMs,
+            diff,
+          },
+        };
+      }
+
+      const summary = makeSummary(result.canvas);
+      await appendLog({
+        kind: "apply_layout_ops",
+        canvasPath,
+        actor,
+        ops: ops.length,
+        added: diff.addedNodes.length,
+        updated: diff.updatedNodes.length,
+        folded: diff.folded.length,
+        proposals: diff.proposals.length,
+        alerts,
+      });
+      const lines = [
+        `已写入 ${canvasPath}：新增 ${diff.addedNodes.length} 个节点 · 改 ${diff.updatedNodes.length} 个 · 折起 ${diff.folded.length} 个 · 展开 ${diff.unfolded.length} 个 · 新连线 ${diff.addedEdges.length} 条`,
+        `权限 ${result.meta.permissionMode}｜待审提案 ${result.meta.proposals.length} 条｜mtime ${result.mtimeMs}`,
+        diff.unlockedFrontier.length ? `拍板后自动升为前沿：${diff.unlockedFrontier.join("、")}` : "",
+        diff.skipped.length ? `被拦下 ${diff.skipped.length} 个操作：${diff.skipped.map((s) => `第 ${s.index} 个（${s.reason}）`).join("；")}` : "",
+        `三文件：${result.files.canvas} · ${result.files.meta} · ${result.files.log}`,
+      ].filter(Boolean);
+      return {
+        content: [textBlock(lines.join("\n"))],
+        structuredContent: {
+          saved: true,
+          conflict: false,
+          canvasPath,
+          mtimeMs: result.mtimeMs,
+          permissionMode: result.meta.permissionMode,
+          nodeCount: summary.nodeCount,
+          edgeCount: summary.edgeCount,
+          files: result.files,
+          diff,
+          budget: { ...HARD_BUDGET },
+          pendingProposals: result.meta.proposals.length,
+          alerts,
         },
       };
     } catch (err) {

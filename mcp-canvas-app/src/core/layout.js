@@ -9,12 +9,20 @@ import {
   createTextNode,
   createGroupNode,
   createEdge,
+  createEmptyMeta,
   makeSummary,
 } from "./canvas-store.js";
 
 const GRID = 8;
 const ZONE_COLOR = "#A49E96";
 const ACCENT = "#E8540F";
+
+/** 新建画布的唯一默认起手：偏左上方一张问题锚点卡。 */
+export const ANCHOR_SEED = Object.freeze({ x: 80, y: 80, width: 380, height: 180 });
+
+const SLOT_GAP = 24;
+const SLOT_PAD = 16;
+const SLOT_TRIES = 80;
 
 /** 8px 网格吸附；按住 Alt 时由调用方传 true 直接放行。 */
 export function snap8(val, disabled = false) {
@@ -144,10 +152,108 @@ export function buildSixZoneTemplate(canvasObj) {
   return {
     nodes,
     edges,
-    meta: { version: 1, nodesMeta, edgesMeta, annotations: [] },
+    meta: { ...createEmptyMeta(), nodesMeta, edgesMeta },
     offset: { x: offsetX, y: offsetY },
     summary: makeSummary({ nodes, edges }),
   };
+}
+
+function seedTitle(title) {
+  const text = String(title ?? "").replace(/\s+/g, " ").trim();
+  return text || "这张画布要解决什么问题？";
+}
+
+function seedCriteria(criteria) {
+  const list = Array.isArray(criteria) ? criteria : criteria ? [criteria] : [];
+  return list.map((item) => String(item ?? "").trim()).filter(Boolean);
+}
+
+/**
+ * 新建画布的单锚点起手：只出 1 张问题锚点卡，绝不默认铺六分区。
+ * 六分区母版降级为空白处手动调用的 buildSixZoneTemplate。
+ */
+export function buildAnchorSeed(title, criteria) {
+  const lines = [`### ${seedTitle(title)}`, ""];
+  const items = seedCriteria(criteria);
+  if (items.length) {
+    lines.push("判定通过的条件：");
+    for (const item of items) lines.push(`- ${item}`);
+  } else {
+    lines.push("- 现在卡住的具体现象：");
+    lines.push("- 做到什么程度算解决：");
+  }
+  const node = createTextNode({
+    x: ANCHOR_SEED.x,
+    y: ANCHOR_SEED.y,
+    width: ANCHOR_SEED.width,
+    height: ANCHOR_SEED.height,
+    text: lines.join("\n"),
+    color: ACCENT,
+  });
+  const meta = createEmptyMeta();
+  meta.nodesMeta[node.id] = { role: "anchor", locked: false, archiveTier: "open" };
+  return {
+    nodes: [node],
+    edges: [],
+    meta,
+    summary: makeSummary({ nodes: [node], edges: [] }),
+  };
+}
+
+function overlapsPlaced(nodes, x, y, width, height) {
+  return nodes.some((n) => !(
+    x + width + SLOT_PAD <= n.x
+    || n.x + n.width + SLOT_PAD <= x
+    || y + height + SLOT_PAD <= n.y
+    || n.y + n.height + SLOT_PAD <= y
+  ));
+}
+
+/**
+ * 外部无坐标编排的相对槽位：给一个锚点与方位，算出 8px 网格上不压现有节点的落点。
+ * 只读现有坐标，绝不挪动任何已存在的节点。
+ * direction：right（右侧同排）/ below（正下方）/ mirror（右下照镜对角）/ drawer（左下抽屉区）。
+ */
+export function placeRelativeSlot(canvasObj, slotSpec = {}) {
+  const nodes = canvasObj && Array.isArray(canvasObj.nodes) ? canvasObj.nodes : [];
+  const width = Math.max(120, Number(slotSpec.width) || 360);
+  const height = Math.max(80, Number(slotSpec.height) || 200);
+  const direction = ["right", "below", "mirror", "drawer"].includes(slotSpec.direction)
+    ? slotSpec.direction
+    : "right";
+
+  if (!nodes.length) {
+    const seedY = direction === "drawer" ? ANCHOR_SEED.y + ANCHOR_SEED.height + SLOT_GAP * 2 : ANCHOR_SEED.y;
+    return { x: snap8(ANCHOR_SEED.x), y: snap8(seedY) };
+  }
+
+  const bounds = canvasBounds({ nodes });
+  const anchor = slotSpec.anchorId ? nodes.find((n) => n.id === slotSpec.anchorId) : null;
+  if (slotSpec.anchorId && !anchor) throw new Error(`找不到锚点节点：${slotSpec.anchorId}`);
+  const base = anchor || { x: bounds.x, y: bounds.y, width: 0, height: 0 };
+
+  let startX;
+  let startY;
+  if (direction === "right") {
+    startX = base.x + base.width + SLOT_GAP;
+    startY = base.y;
+  } else if (direction === "below") {
+    startX = base.x;
+    startY = base.y + base.height + SLOT_GAP;
+  } else if (direction === "mirror") {
+    startX = base.x + base.width + SLOT_GAP;
+    startY = base.y + base.height + SLOT_GAP;
+  } else {
+    startX = bounds.x;
+    startY = bounds.y + bounds.height + SLOT_GAP * 2;
+  }
+
+  for (let i = 0; i < SLOT_TRIES; i += 1) {
+    const x = snap8(startX);
+    const y = snap8(startY + i * (height + SLOT_GAP));
+    if (!overlapsPlaced(nodes, x, y, width, height)) return { x, y };
+  }
+  return { x: snap8(startX), y: snap8(startY) };
 }
 
 /**

@@ -59,9 +59,10 @@ function titleOf(node) {
  * 分析画布。
  * @param {object} canvasObj 画布数据
  * @param {object} prevHashesMap 上一轮节点哈希表，用于标出本轮变过的节点
+ * @param {object} metaObj 扩展元数据（版本 2）；不传或没有节点记录时只跑原有四指标
  * @returns {{snapshot: object, curHashes: object}}
  */
-export function analyzeCanvas(canvasObj, prevHashesMap) {
+export function analyzeCanvas(canvasObj, prevHashesMap, metaObj) {
   const canvas = canvasObj && typeof canvasObj === "object" ? canvasObj : { nodes: [], edges: [] };
   const nodes = Array.isArray(canvas.nodes) ? canvas.nodes : [];
   const edges = Array.isArray(canvas.edges) ? canvas.edges : [];
@@ -143,6 +144,33 @@ export function analyzeCanvas(canvasObj, prevHashesMap) {
     });
   }
 
+  // —— 元数据版本 2 生效后补充的两条只读提醒，只在画布真有节点记录时才跑 ——
+  const nodesMeta = metaObj && typeof metaObj === "object" && metaObj.nodesMeta
+    && typeof metaObj.nodesMeta === "object" ? metaObj.nodesMeta : null;
+  const metaOf = (id) => (nodesMeta && nodesMeta[id] && typeof nodesMeta[id] === "object" ? nodesMeta[id] : null);
+  if (nodesMeta && Object.keys(nodesMeta).length) {
+    const frontierCards = cards.filter((n) => metaOf(n.id)?.frontierStatus === "frontier");
+    if (frontierCards.length > 3) {
+      alerts.push({
+        code: "A5_前沿堆积",
+        title: "待定的前沿卡堆住了",
+        detail: `当前有 ${frontierCards.length} 张前沿卡同时待定，超过 3 张。先定最上面那张，下游才动得了。`,
+        nodeIds: frontierCards.map((n) => n.id),
+      });
+    }
+
+    const foldedCount = cards.filter((n) => metaOf(n.id)?.archiveTier === "half").length;
+    const foldedRatio = total > 0 ? foldedCount / total : 0;
+    if (total > 15 && foldedRatio < 0.3) {
+      alerts.push({
+        code: "A6_抽屉过浅",
+        title: "草稿都还在主视野",
+        detail: `画布已有 ${total} 张卡，半折进抽屉的只有 ${foldedCount} 张（占 ${Math.round(foldedRatio * 100)}%）。要不要先折一批？`,
+        nodeIds: cards.filter((n) => metaOf(n.id)?.archiveTier !== "half").map((n) => n.id).slice(0, 12),
+      });
+    }
+  }
+
   const snapshot = {
     generatedAt: new Date().toISOString(),
     total,
@@ -209,4 +237,33 @@ function buildQuestions(alerts, cards, zoneOf) {
     }
   }
   return out.slice(0, 3);
+}
+
+function stampOf(at) {
+  const date = at instanceof Date ? at : new Date(at === undefined || at === null || at === "" ? Date.now() : at);
+  if (Number.isNaN(date.getTime())) return "时间未知";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function oneLine(text, size = 120) {
+  const s = String(text ?? "").replace(/\s+/g, " ").trim();
+  return s.length > size ? `${s.slice(0, size)}…` : s;
+}
+
+/**
+ * 成长日志的单段追加记录：纯确定性拼装，不调任何模型。
+ * 输入 { at, action, changedNodes, alerts, note }，输出以 "- " 开头的一行 Markdown（含换行符）。
+ */
+export function formatGrowthLogEntry(entry) {
+  const src = entry && typeof entry === "object" ? entry : {};
+  const action = oneLine(src.action || src.kind || "写盘", 40) || "写盘";
+  const changed = Number(src.changedNodes);
+  const changedText = Number.isFinite(changed) && changed > 0 ? `变更 ${Math.round(changed)} 个节点` : "无节点变更";
+  const alerts = Array.isArray(src.alerts) ? src.alerts.filter(Boolean).map((a) => String(a)) : [];
+  const alertText = alerts.length ? `告警：${alerts.join("、")}` : "无告警";
+  const parts = [stampOf(src.at), action, changedText, alertText];
+  const note = oneLine(src.note, 100);
+  if (note) parts.push(note);
+  return `- ${parts.join("｜")}\n`;
 }

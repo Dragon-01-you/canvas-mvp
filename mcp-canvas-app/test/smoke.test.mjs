@@ -163,7 +163,9 @@ async function main() {
       }
     }
     const diskMeta = JSON.parse(await fs.readFile(`${canvasPath}.meta.json`, "utf8"));
-    assert.equal(diskMeta.version, 1);
+    assert.equal(diskMeta.version, 2, "扩展元数据没有升到版本 2");
+    assert.equal(diskMeta.permissionMode, "smart_guard", "默认权限档不是智能保护");
+    assert.ok(Array.isArray(diskMeta.proposals), "缺少待审提案队列");
     assert.equal(diskMeta.nodesMeta["frameless-a"].role, "frameless-title");
     assert.equal(diskMeta.edgesMeta["curve-a"].route, "curve");
     ok(".canvas 只含官方键；无框与弧线数据落在 .meta.json");
@@ -360,9 +362,507 @@ async function main() {
     assert.equal(listed.structuredContent.count, listedPaths.length);
     ok(`画布清单返回 ${listedPaths.length} 张，含默认画布与试探画布`);
 
+    // —— 块 01 新增：三文件配对、状态摘要、硬预算、锁卡、提案、折叠、前沿拍板 ——
+
+    const readJson = async (target) => JSON.parse(await fs.readFile(target, "utf8"));
+    const orchRel = "编排/01-三件套.canvas";
+    const orchAbs = path.join(root, "编排", "01-三件套.canvas");
+    const orchMetaAbs = `${orchAbs}.meta.json`;
+    const orchLogAbs = path.join(root, "编排", "01-三件套.log.md");
+    const countLogLines = async (target) => {
+      const text = await fs.readFile(target, "utf8").catch(() => "");
+      return text.split("\n").filter((line) => line.trim()).length;
+    };
+    const hasOnlyOfficialKeys = (data) => {
+      for (const node of data.nodes) {
+        for (const key of Object.keys(node)) {
+          assert.ok(NODE_KEYS.includes(key), `画布节点混入非官方键：${key}`);
+        }
+      }
+      for (const edge of data.edges) {
+        for (const key of Object.keys(edge)) {
+          assert.ok(EDGE_KEYS.includes(key), `画布连线混入非官方键：${key}`);
+        }
+      }
+    };
+
+    console.log("10) 三文件同目录配对与单锚点起手");
+    const seedPreview = await client.callTool({ name: "open_canvas", arguments: { canvasPath: orchRel } });
+    assert.equal(seedPreview.isError, undefined, `预览失败：${JSON.stringify(seedPreview)}`);
+    assert.equal(seedPreview.structuredContent.seed.nodes.length, 1, "起手稿不止 1 张卡");
+    const seedNode = seedPreview.structuredContent.seed.nodes[0];
+    assert.equal(seedPreview.structuredContent.seed.meta.nodesMeta[seedNode.id].role, "anchor");
+    assert.deepEqual(
+      [seedNode.x, seedNode.y, seedNode.width, seedNode.height],
+      [80, 80, 380, 180],
+      "锚点卡不在偏左上方 80/80/380/180",
+    );
+    assert.equal(seedPreview.structuredContent.seed.edges.length, 0, "单锚点起手不该有连线");
+    assert.equal(
+      await fs.stat(orchAbs).then(() => true).catch(() => false),
+      false,
+      "只是预览却把画布写盘了",
+    );
+    ok("画布不存在时只给 1 张锚点卡建议，不写盘、不铺六分区");
+
+    const created = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{
+          op: "addCard", id: "seed-anchor", role: "anchor",
+          x: 80, y: 80, width: 380, height: 180,
+          text: "### 今晚只跑通一条路径：画布能存能读",
+        }],
+      },
+    });
+    assert.equal(created.isError, undefined, `建盘失败：${JSON.stringify(created)}`);
+    assert.equal(created.structuredContent.saved, true);
+    assert.equal(created.structuredContent.files.canvas, orchRel);
+    assert.equal(created.structuredContent.files.meta, `${orchRel}.meta.json`);
+    assert.equal(created.structuredContent.files.log, "编排/01-三件套.log.md");
+    assert.deepEqual(created.structuredContent.diff.addedNodes, ["seed-anchor"]);
+
+    const orchCanvasOnDisk = await readJson(orchAbs);
+    const orchMetaOnDisk = await readJson(orchMetaAbs);
+    hasOnlyOfficialKeys(orchCanvasOnDisk);
+    assert.equal(orchMetaOnDisk.version, 2, "扩展元数据不是版本 2");
+    assert.equal(orchMetaOnDisk.permissionMode, "smart_guard");
+    assert.equal(orchMetaOnDisk.nodesMeta["seed-anchor"].role, "anchor");
+    const firstLog = await fs.readFile(orchLogAbs, "utf8");
+    assert.ok(firstLog.startsWith("# 成长记录｜01-三件套"), "成长日志缺少标题行");
+    assert.ok(firstLog.includes("- "), "成长日志没有追加记录行");
+    assert.ok(firstLog.includes("批量编排"), "成长日志没写动作摘要");
+    ok(".canvas + .canvas.meta.json（version 2）+ .log.md 三件同步落盘，官方键零泄漏");
+
+    console.log("11) canvas_state 状态摘要");
+    const frontierBatch = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [
+          {
+            op: "addCard", id: "d-front-1", role: "decision", frontierStatus: "frontier",
+            frontierId: "t1", recommended: true, anchorId: "seed-anchor", direction: "right",
+            text: "先定：今晚只跑通一条真实路径，还是先把附录补完？",
+          },
+          {
+            op: "addCard", id: "d-front-2", role: "decision", frontierStatus: "frontier",
+            frontierId: "t1", anchorId: "seed-anchor", direction: "right",
+            text: "第二个待定：抽屉要不要今晚就做？",
+          },
+          {
+            op: "addCard", id: "d-block", role: "decision", frontierStatus: "blocked",
+            frontierId: "t1", dependsOn: ["d-front-1"],
+            text: "受阻：等上面那张拍板才轮到我",
+          },
+          { op: "addCard", id: "s-1", role: "spine", text: "结论：先跑通一条路径，附录放明天" },
+        ],
+      },
+    });
+    assert.equal(frontierBatch.isError, undefined, `落前沿卡失败：${JSON.stringify(frontierBatch)}`);
+    const plate = await readJson(orchAbs);
+    const placedFront = plate.nodes.find((n) => n.id === "d-front-1");
+    const placedAnchor = plate.nodes.find((n) => n.id === "seed-anchor");
+    assert.ok(placedFront.x >= placedAnchor.x + placedAnchor.width, "相对槽位没有落在锚点右侧");
+    assert.equal(placedFront.x % 8, 0, "相对槽位没有对齐 8px 网格");
+    assert.equal(placedFront.y % 8, 0, "相对槽位没有对齐 8px 网格");
+
+    const state = await client.callTool({ name: "canvas_state", arguments: { canvasPath: orchRel } });
+    assert.equal(state.isError, undefined);
+    const snap = state.structuredContent;
+    assert.deepEqual(snap.anchors, ["seed-anchor"], "锚点识别不对");
+    assert.equal(snap.frontier.length, 2, "当前前沿数量不对");
+    assert.ok(snap.frontier.every((f) => f.id && f.question), "前沿卡缺少 id 或标题摘要");
+    assert.equal(snap.frontier.find((f) => f.id === "d-front-1").recommended, true);
+    assert.equal(snap.blockedCount, 1, "受阻数不对");
+    assert.deepEqual(snap.spine, ["s-1"], "主干卡识别不对");
+    assert.deepEqual(snap.budget, { maxCards: 5, maxConclusions: 2, maxCharsPerCard: 120 });
+    assert.equal(snap.permissionMode, "smart_guard");
+    assert.equal(snap.pendingProposals, 0);
+    assert.equal(typeof snap.mtimeMs, "number");
+    assert.ok(Array.isArray(snap.alerts));
+    ok(`canvas_state 返回锚点 1 / 前沿 ${snap.frontier.length} / 受阻 ${snap.blockedCount} / 预算 5·2·120`);
+
+    console.log("12) 硬预算与 mtime 冲突整批拦截");
+    const beforeBudget = await countLogLines(orchLogAbs);
+    const tooMany = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [1, 2, 3, 4, 5, 6].map((i) => ({ op: "addCard", role: "fact", text: `事实 ${i}：一张一张读得完` })),
+      },
+    });
+    assert.equal(tooMany.isError, true, "单轮 6 张卡没有被拦下");
+    assert.ok(String(tooMany.content[0].text).includes("5 张"), "超卡提示没写清上限");
+
+    const tooLong = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "addCard", role: "fact", text: `超长卡：${"长".repeat(117)}` }],
+      },
+    });
+    assert.equal(tooLong.isError, true, "121 字没有被拦下");
+    assert.ok(String(tooLong.content[0].text).includes("120 字"), "超字提示没写清上限");
+
+    const tooManyConclusions = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [1, 2, 3].map((i) => ({ op: "addCard", role: "spine", text: `结论 ${i}：一句话判断` })),
+      },
+    });
+    assert.equal(tooManyConclusions.isError, true, "3 张结论卡没有被拦下");
+    assert.ok(String(tooManyConclusions.content[0].text).includes("2 张"), "超结论提示没写清上限");
+
+    const orchStatBefore = await fs.stat(orchAbs);
+    const staleConflict = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        expectedMtimeMs: orchStatBefore.mtimeMs - 60000,
+        ops: [{ op: "addCard", role: "fact", text: "这张不该落盘" }],
+      },
+    });
+    assert.equal(staleConflict.isError, true, "过期的 expectedMtimeMs 没有被拒");
+    assert.ok(String(staleConflict.content[0].text).includes("整批拒绝"), "冲突提示没有说明整批拒绝");
+    const afterBudget = await countLogLines(orchLogAbs);
+    assert.equal(afterBudget, beforeBudget, "被拒的批次仍然写了成长日志");
+    assert.equal((await readJson(orchAbs)).nodes.length, plate.nodes.length, "被拒的批次仍然改了画布");
+    ok("6 张超卡 / 121 字超字 / 3 张超结论 / 过期 mtime 四路整批拒绝，磁盘纹丝不动");
+
+    const humanPath = "编排/02-人工配额.canvas";
+    const humanSix = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: humanPath,
+        actor: "human",
+        ops: [1, 2, 3, 4, 5, 6].map((i) => ({ op: "addCard", role: "fact", text: `人手一张 ${i}` })),
+      },
+    });
+    assert.equal(humanSix.isError, undefined, "人类操作被预算误拦");
+    assert.equal(humanSix.structuredContent.diff.addedNodes.length, 6, "人类批次没有全部落盘");
+    ok("actor=human 时配额让路，6 张卡照常落盘（闸门认人不认死数）");
+
+    console.log("13) 锁卡物理拒写");
+    const locked = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: orchRel, ops: [{ op: "lock", nodeId: "s-1" }] },
+    });
+    assert.equal(locked.isError, undefined, `加锁失败：${JSON.stringify(locked)}`);
+    assert.equal((await readJson(orchMetaAbs)).nodesMeta["s-1"].locked, true, "锁没有落进元数据");
+
+    const lockTextBefore = (await readJson(orchAbs)).nodes.find((n) => n.id === "s-1").text;
+    const lockRewrite = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        actor: "human",
+        ops: [{ op: "updateCard", nodeId: "s-1", text: "机器人偷偷改写锁卡" }],
+      },
+    });
+    assert.equal(lockRewrite.isError, true, "锁卡被改写了");
+    assert.ok(String(lockRewrite.content[0].text).includes("锁定"), "锁卡拒绝提示不清楚");
+
+    const lockDelete = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: { canvasPath: orchRel, deleteNodeIds: ["s-1"] },
+    });
+    assert.equal(lockDelete.isError, true, "锁卡被删掉了");
+    assert.ok(String(lockDelete.content[0].text).includes("锁定"), "删锁卡提示不清楚");
+
+    const lockUpsert = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: orchRel,
+        upsertNodes: [{ id: "s-1", type: "text", x: 0, y: 0, width: 360, height: 200, text: "换一条路绕开锁" }],
+      },
+    });
+    assert.equal(lockUpsert.isError, true, "锁卡被旧接口改写了");
+    assert.equal(
+      (await readJson(orchAbs)).nodes.find((n) => n.id === "s-1").text,
+      lockTextBefore,
+      "锁卡正文被动过",
+    );
+    ok("locked: true 的卡：批处理改写、旧接口删除、旧接口改写三路全部物理拒绝");
+
+    console.log("14) 智能保护提案：拒则纹丝不动，准则落盘");
+    const targetTextBefore = (await readJson(orchAbs)).nodes.find((n) => n.id === "d-front-2").text;
+    const proposed = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "updateCard", nodeId: "d-front-2", text: "改写后的第二个待定：抽屉今晚先不做" }],
+      },
+    });
+    assert.equal(proposed.isError, undefined, `提案失败：${JSON.stringify(proposed)}`);
+    assert.equal(proposed.structuredContent.diff.proposals.length, 1, "没有生成待审提案");
+    assert.equal(proposed.structuredContent.diff.updatedNodes.length, 0, "智能保护下直接改了原文");
+    const afterProposal = await readJson(orchAbs);
+    assert.equal(
+      afterProposal.nodes.find((n) => n.id === "d-front-2").text,
+      targetTextBefore,
+      "智能保护下原文被覆盖了",
+    );
+    const stateWithProposal = await client.callTool({ name: "canvas_state", arguments: { canvasPath: orchRel } });
+    assert.equal(stateWithProposal.structuredContent.pendingProposals, 1, "待审提案没有被状态摘要读出");
+
+    const proposalId = (await readJson(orchMetaAbs)).proposals[0].id;
+    const rejected = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "resolveProposal", proposalId, decision: "reject" }],
+      },
+    });
+    assert.equal(rejected.isError, undefined);
+    assert.deepEqual(rejected.structuredContent.diff.rejectedProposals, [proposalId]);
+    assert.deepEqual((await readJson(orchMetaAbs)).proposals, [], "拒绝后提案没被清掉");
+    assert.equal(
+      (await readJson(orchAbs)).nodes.find((n) => n.id === "d-front-2").text,
+      targetTextBefore,
+      "拒绝提案却动了原卡",
+    );
+
+    const proposedAgain = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "updateCard", nodeId: "d-front-2", text: "印入后的第二个待定：抽屉今晚先不做" }],
+      },
+    });
+    assert.equal(proposedAgain.structuredContent.diff.proposals.length, 1);
+    const acceptId = (await readJson(orchMetaAbs)).proposals[0].id;
+    const accepted = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "resolveProposal", proposalId: acceptId, decision: "accept" }],
+      },
+    });
+    assert.equal(accepted.isError, undefined, `提案印入失败：${JSON.stringify(accepted)}`);
+    assert.deepEqual(accepted.structuredContent.diff.acceptedProposals, [acceptId]);
+    assert.deepEqual((await readJson(orchMetaAbs)).proposals, [], "印入后提案没被清掉");
+    assert.equal(
+      (await readJson(orchAbs)).nodes.find((n) => n.id === "d-front-2").text,
+      "印入后的第二个待定：抽屉今晚先不做",
+      "印入后磁盘正文没更新",
+    );
+    ok("smart_guard 改旧卡进提案；reject 原卡一字不动，accept 才落盘并清提案");
+
+    console.log("15) fold 折叠不删 id、.canvas 仍只含官方键");
+    const drawer = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "addGroup", id: "g-drawer", label: "过程 01｜已折草稿", width: 520, height: 420 }],
+      },
+    });
+    assert.equal(drawer.isError, undefined, `建抽屉失败：${JSON.stringify(drawer)}`);
+    const folded = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "fold", nodeIds: ["d-block"], into: "过程 01｜已折草稿" }],
+      },
+    });
+    assert.equal(folded.isError, undefined, `折叠失败：${JSON.stringify(folded)}`);
+    assert.deepEqual(folded.structuredContent.diff.folded, ["d-block"]);
+    const foldedCanvas = await readJson(orchAbs);
+    const foldedMeta = await readJson(orchMetaAbs);
+    assert.ok(foldedCanvas.nodes.some((n) => n.id === "d-block"), "折叠把节点 id 删掉了");
+    assert.equal(foldedMeta.nodesMeta["d-block"].foldedGroupId, "g-drawer", "折叠归属没写对");
+    assert.equal(foldedMeta.nodesMeta["d-block"].archiveTier, "half", "折叠强度没写对");
+    assert.equal(foldedCanvas.nodes.find((n) => n.id === "g-drawer").height, 56, "抽屉高度没有收成 56");
+    hasOnlyOfficialKeys(foldedCanvas);
+    const foldedState = await client.callTool({ name: "canvas_state", arguments: { canvasPath: orchRel } });
+    assert.equal(foldedState.structuredContent.drawers.length, 1, "状态摘要没认出抽屉");
+    assert.equal(foldedState.structuredContent.drawers[0].count, 1, "抽屉计数不对");
+
+    const unfolded = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: orchRel, ops: [{ op: "unfold", nodeIds: ["d-block"] }] },
+    });
+    assert.equal(unfolded.isError, undefined, `展开失败：${JSON.stringify(unfolded)}`);
+    const unfoldedMeta = await readJson(orchMetaAbs);
+    const unfoldedCanvas = await readJson(orchAbs);
+    assert.equal(unfoldedMeta.nodesMeta["d-block"].archiveTier, "open", "展开后强度没恢复");
+    assert.equal(unfoldedMeta.nodesMeta["d-block"].foldedGroupId, undefined, "展开后还挂着折叠归属");
+    assert.ok(unfoldedCanvas.nodes.find((n) => n.id === "g-drawer").height > 56, "展开后抽屉高度没还原");
+    ok("fold 只改 foldedGroupId/archiveTier 与组高，节点 id 一个不少；unfold 原样还原");
+
+    console.log("16) decideFrontier 拍板后自动解锁下游");
+    const decided = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [{ op: "decideFrontier", nodeId: "d-front-1" }],
+      },
+    });
+    assert.equal(decided.isError, undefined, `拍板失败：${JSON.stringify(decided)}`);
+    assert.deepEqual(decided.structuredContent.diff.unlockedFrontier, ["d-block"], "下游没被解锁");
+    const decidedMeta = await readJson(orchMetaAbs);
+    assert.equal(decidedMeta.nodesMeta["d-front-1"].frontierStatus, "locked", "拍板后没设为 locked");
+    assert.equal(decidedMeta.nodesMeta["d-front-1"].locked, true, "拍板后没顺手加锁");
+    assert.equal(decidedMeta.nodesMeta["d-block"].frontierStatus, "frontier", "前置满足的受阻卡没升级");
+    const decidedState = await client.callTool({ name: "canvas_state", arguments: { canvasPath: orchRel } });
+    assert.equal(decidedState.structuredContent.frontier.length, 2, "拍板后前沿数量不对");
+    assert.equal(decidedState.structuredContent.blockedCount, 0, "拍板后仍有受阻卡");
+    ok("拍板一张前沿卡后，前置全部已定的受阻下游自动升为 frontier");
+
+    console.log("17) 兼容：v1 老元数据读进来平滑补成 v2");
+    const legacyPath = "编排/03-旧版.canvas";
+    await fs.writeFile(path.join(root, "编排", "03-旧版.canvas"), `${JSON.stringify(seedCanvas(), null, 2)}\n`, "utf8");
+    await fs.writeFile(
+      path.join(root, "编排", "03-旧版.canvas.meta.json"),
+      `${JSON.stringify({
+        version: 1,
+        nodesMeta: { "n-default": { role: "frameless-title", isFocus: true }, "已删掉的卡": { role: "card" } },
+        edgesMeta: {},
+        annotations: [],
+      }, null, 2)}\n`,
+      "utf8",
+    );
+    const legacy = await client.callTool({ name: "app_load_canvas", arguments: { canvasPath: legacyPath } });
+    assert.equal(legacy.isError, undefined, `读旧版画布失败：${JSON.stringify(legacy)}`);
+    assert.equal(legacy.structuredContent.meta.version, 2, "旧版没升到 v2");
+    assert.equal(legacy.structuredContent.meta.permissionMode, "smart_guard", "旧版没补权限档");
+    assert.equal(legacy.structuredContent.meta.nodesMeta["n-default"].role, "frameless-title", "旧版角色丢了");
+    assert.equal(legacy.structuredContent.meta.nodesMeta["已删掉的卡"], undefined, "孤立 ID 没清掉");
+    ok("version 1 老文件平滑升级到 2，角色保留、孤立 ID 清理、默认权限补齐");
+
+    console.log("18) 新增两条只读告警 A5 / A6 随元数据生效");
+    const pilePath = "编排/04-堆积.canvas";
+    const pileFill = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: pilePath,
+        actor: "human",
+        ops: Array.from({ length: 16 }, (_, i) => ({
+          op: "addCard", id: `f-${i}`, role: "fact", text: `事实卡 ${i}：一行能读完`,
+        })),
+      },
+    });
+    assert.equal(pileFill.isError, undefined, `铺卡失败：${JSON.stringify(pileFill)}`);
+    const pileMeta = await readJson(path.join(root, "编排", "04-堆积.canvas.meta.json"));
+    for (const i of [0, 1, 2, 3]) {
+      pileMeta.nodesMeta[`f-${i}`] = { ...pileMeta.nodesMeta[`f-${i}`], frontierStatus: "frontier" };
+    }
+    await fs.writeFile(
+      path.join(root, "编排", "04-堆积.canvas.meta.json"),
+      `${JSON.stringify(pileMeta, null, 2)}\n`,
+      "utf8",
+    );
+
+    const pileReport = await client.callTool({
+      name: "get_detective_report",
+      arguments: { canvasPath: pilePath },
+    });
+    const pileCodes = pileReport.structuredContent.alerts.map((a) => a.code);
+    assert.ok(pileCodes.includes("A5_前沿堆积"), "4 张待定前沿没有触发 A5");
+    assert.ok(pileCodes.includes("A6_抽屉过浅"), "16 张卡零半折没有触发 A6");
+    assert.ok(pileReport.structuredContent.questions.length <= 3, "追问超过 3 条");
+
+    const drawerBulk = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: pilePath,
+        actor: "human",
+        ops: [
+          { op: "addGroup", id: "g-pile", label: "过程 02｜批量折起" },
+          { op: "fold", nodeIds: ["f-4", "f-5", "f-6", "f-7", "f-8"], into: "g-pile" },
+        ],
+      },
+    });
+    assert.equal(drawerBulk.isError, undefined, `批量折叠失败：${JSON.stringify(drawerBulk)}`);
+    const pileAfterFold = await client.callTool({
+      name: "get_detective_report",
+      arguments: { canvasPath: pilePath },
+    });
+    const foldedCodes = pileAfterFold.structuredContent.alerts.map((a) => a.code);
+    assert.equal(foldedCodes.includes("A6_抽屉过浅"), false, "半折过 30% 后 A6 还在响");
+    assert.ok(foldedCodes.includes("A5_前沿堆积"), "A5 不该被折叠影响");
+
+    await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: pilePath,
+        nodesMetaPatch: { "f-2": { frontierStatus: "locked" }, "f-3": { frontierStatus: "locked" } },
+      },
+    });
+    const pileAfterDecide = await client.callTool({
+      name: "get_detective_report",
+      arguments: { canvasPath: pilePath },
+    });
+    const decidedCodes = pileAfterDecide.structuredContent.alerts.map((a) => a.code);
+    assert.equal(decidedCodes.includes("A5_前沿堆积"), false, "待定降到 2 张后 A5 还在响");
+    ok("前沿超过 3 张触发 A5、16 张卡零半折触发 A6，折够 / 拍板后各自自动消失");
+
+    console.log("19) 三档权限、dryRun 试算与自放开权限拦截");
+    const permPath = "编排/05-权限.canvas";
+    const permAbs = path.join(root, "编排", "05-权限.canvas");
+    await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: permPath,
+        actor: "human",
+        ops: [{ op: "addCard", id: "p-1", role: "fact", text: "权限压测用的第一张卡" }],
+      },
+    });
+
+    const selfOpen = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: permPath, ops: [{ op: "setPermission", mode: "open" }] },
+    });
+    assert.equal(selfOpen.isError, true, "机器人把自己权限放开了");
+    assert.ok(String(selfOpen.content[0].text).includes("open"), "自放开拦截提示不清楚");
+
+    const toStep = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: permPath, actor: "human", ops: [{ op: "setPermission", mode: "step_intercept" }] },
+    });
+    assert.equal(toStep.structuredContent.permissionMode, "step_intercept", "权限档没切过去");
+
+    const stepped = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: permPath, ops: [{ op: "addCard", role: "fact", text: "逐步拦截下这张不该落" }] },
+    });
+    assert.equal(stepped.isError, undefined, "逐步拦截不该整批报错，应只拦下那一条");
+    assert.equal(stepped.structuredContent.diff.addedNodes.length, 0, "逐步拦截没拦住新增");
+    assert.equal(stepped.structuredContent.diff.skipped.length, 1, "逐步拦截没记账");
+
+    const allowedStep = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: permPath,
+        ops: [{ op: "addCard", role: "fact", text: "人已明确放行的卡", allow: true }],
+      },
+    });
+    assert.equal(allowedStep.structuredContent.diff.addedNodes.length, 1, "allow: true 没能放行");
+
+    await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: permPath, actor: "human", ops: [{ op: "setPermission", mode: "smart_guard" }] },
+    });
+    const beforeDry = await fs.readFile(permAbs, "utf8");
+    const dryRun = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: permPath,
+        dryRun: true,
+        ops: [{ op: "addCard", role: "fact", text: "试算用的卡，不该落盘" }],
+      },
+    });
+    assert.equal(dryRun.isError, undefined, `试算失败：${JSON.stringify(dryRun)}`);
+    assert.equal(dryRun.structuredContent.dryRun, true);
+    assert.equal(dryRun.structuredContent.saved, false);
+    assert.equal(dryRun.structuredContent.diff.addedNodes.length, 1, "试算没给出 diff");
+    assert.equal(await fs.readFile(permAbs, "utf8"), beforeDry, "dryRun 竟然写了盘");
+    ok("机器人不能自放开权限；step_intercept 只拦不炸并留账；allow 放行；dryRun 只算不写");
+
     assert.ok((await fs.stat(assetDir)).isDirectory(), "assets 目录没有建出来");
-    console.log(`\n全部 ${passed} 组断言通过`);
-  } finally {
+    console.log(`\n全部 ${passed} 组断言通过`);  } finally {
     await client.close().catch(() => {});
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
     await fs.rm(logDir, { recursive: true, force: true }).catch(() => {});

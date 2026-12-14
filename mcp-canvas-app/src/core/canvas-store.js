@@ -19,8 +19,29 @@ export const STANDARD_EDGE_KEYS = Object.freeze([
 export const NODE_TYPES = Object.freeze(["text", "file", "link", "group"]);
 export const SIDES = Object.freeze(["top", "right", "bottom", "left"]);
 export const ENDS = Object.freeze(["none", "arrow"]);
-export const ROLES = Object.freeze(["card", "frameless-title", "frameless-media"]);
+export const ROLES = Object.freeze([
+  "card", "frameless-title", "frameless-media",
+  "anchor", "decision", "fact", "evidence", "spine", "draft",
+]);
 export const ROUTES = Object.freeze(["ortho", "curve"]);
+
+/** 三档写入权限：完全开放 / 智能保护（改旧卡须审批）/ 逐步拦截（每步先确认）。 */
+export const PERMISSION_MODES = Object.freeze(["open", "smart_guard", "step_intercept"]);
+
+/** 前沿决策四态：已拍板锁定 / 当前待定 / 前置未满足受阻 / 已否决。 */
+export const FRONTIER_STATUSES = Object.freeze(["locked", "frontier", "blocked", "rejected"]);
+
+/** 折叠强度：展开在主视野 / 半折收进抽屉。 */
+export const ARCHIVE_TIERS = Object.freeze(["open", "half"]);
+
+/** 连线语义：因果、推导、支撑、反驳、待定、来源。 */
+export const EDGE_SEMANTICS = Object.freeze(["cause", "derive", "support", "contradict", "pending", "source"]);
+
+/** 线型强度：实线、虚线、点线。 */
+export const EDGE_STRENGTHS = Object.freeze(["solid", "dashed", "dotted"]);
+
+/** 扩展元数据版本号。版本 1 的老文件读进来后一律平滑补成 2。 */
+export const META_VERSION = 2;
 
 const HEX = "0123456789abcdef";
 
@@ -111,9 +132,16 @@ export function cleanStandardCanvas(canvasObj) {
   return { nodes, edges };
 }
 
-/** 空的扩展元数据结构。 */
+/** 空的扩展元数据结构（版本 2）。 */
 export function createEmptyMeta() {
-  return { version: 1, nodesMeta: {}, edgesMeta: {}, annotations: [] };
+  return {
+    version: META_VERSION,
+    permissionMode: "smart_guard",
+    nodesMeta: {},
+    edgesMeta: {},
+    proposals: [],
+    annotations: [],
+  };
 }
 
 function normalizeAnnotation(raw) {
@@ -131,8 +159,68 @@ function normalizeAnnotation(raw) {
   };
 }
 
+function normalizeOrigin(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const kind = str(raw.kind) || "ai";
+  return { kind, ref: str(raw.ref) };
+}
+
+/** 单条待审提案：只活在校验后仍存在目标节点的那些条目。 */
+function normalizeProposal(raw, nodeIds, usedIds) {
+  if (!raw || typeof raw !== "object") return null;
+  const targetNodeId = str(raw.targetNodeId);
+  if (!targetNodeId || !nodeIds.has(targetNodeId)) return null;
+  let id = str(raw.id) || newId();
+  while (usedIds.has(id)) id = newId();
+  usedIds.add(id);
+  return {
+    id,
+    targetNodeId,
+    kind: str(raw.kind) || "rewrite",
+    summary: str(raw.summary),
+    beforeText: str(raw.beforeText),
+    afterText: str(raw.afterText),
+    createdAt: str(raw.createdAt) || new Date().toISOString(),
+    origin: normalizeOrigin(raw.origin) || { kind: "ai", ref: "" },
+  };
+}
+
+function nodeMetaEntry(node, raw, idSet) {
+  const entry = {};
+  // 分组框不带视觉角色，只有明确声明时才记，避免元数据里堆无用字段。
+  if (node.type !== "group" || ROLES.includes(raw.role)) {
+    entry.role = ROLES.includes(raw.role) ? raw.role : "card";
+  }
+  if (raw.isFocus === true) entry.isFocus = true;
+  if (FRONTIER_STATUSES.includes(raw.frontierStatus)) entry.frontierStatus = raw.frontierStatus;
+  if (str(raw.frontierId)) entry.frontierId = str(raw.frontierId);
+  if (Array.isArray(raw.dependsOn)) {
+    const deps = raw.dependsOn.filter((id) => typeof id === "string" && idSet.has(id));
+    if (deps.length) entry.dependsOn = deps;
+  }
+  if (typeof raw.recommended === "boolean") entry.recommended = raw.recommended;
+  if (typeof raw.foldedGroupId === "string" && idSet.has(raw.foldedGroupId)) {
+    entry.foldedGroupId = raw.foldedGroupId;
+  }
+  if (ARCHIVE_TIERS.includes(raw.archiveTier)) entry.archiveTier = raw.archiveTier;
+  const origin = normalizeOrigin(raw.origin);
+  if (origin) entry.origin = origin;
+  if (typeof raw.locked === "boolean") entry.locked = raw.locked;
+  if (str(raw.verifiedAt)) entry.verifiedAt = str(raw.verifiedAt);
+  if (typeof raw.stale === "boolean") entry.stale = raw.stale;
+  return entry;
+}
+
+function edgeMetaEntry(raw) {
+  const entry = { route: ROUTES.includes(raw.route) ? raw.route : "ortho" };
+  if (EDGE_SEMANTICS.includes(raw.semantic)) entry.semantic = raw.semantic;
+  if (EDGE_STRENGTHS.includes(raw.strength)) entry.strength = raw.strength;
+  return entry;
+}
+
 /**
  * 校对扩展元数据：清掉已不在画布内的孤立节点/连线 ID，补全默认结构。
+ * 版本 1 的老文件读进来后原样接住旧字段，再补成版本 2，不丢任何人的手写状态。
  * 每次加载与保存前都跑一次，保证样式与内容始终对齐。
  */
 export function reconcileMeta(canvasObj, metaObj) {
@@ -140,28 +228,34 @@ export function reconcileMeta(canvasObj, metaObj) {
   const src = metaObj && typeof metaObj === "object" ? metaObj : {};
   const rawNodes = src.nodesMeta && typeof src.nodesMeta === "object" ? src.nodesMeta : {};
   const rawEdges = src.edgesMeta && typeof src.edgesMeta === "object" ? src.edgesMeta : {};
+  const idSet = new Set(canvas.nodes.map((n) => n.id));
 
   const nodesMeta = {};
   for (const node of canvas.nodes) {
     const raw = rawNodes[node.id];
     if (!raw || typeof raw !== "object") continue;
-    const entry = { role: ROLES.includes(raw.role) ? raw.role : "card" };
-    if (raw.isFocus === true) entry.isFocus = true;
-    nodesMeta[node.id] = entry;
+    nodesMeta[node.id] = nodeMetaEntry(node, raw, idSet);
   }
 
   const edgesMeta = {};
   for (const edge of canvas.edges) {
     const raw = rawEdges[edge.id];
     if (!raw || typeof raw !== "object") continue;
-    edgesMeta[edge.id] = { route: ROUTES.includes(raw.route) ? raw.route : "ortho" };
+    edgesMeta[edge.id] = edgeMetaEntry(raw);
   }
+
+  const usedProposalIds = new Set();
+  const proposals = (Array.isArray(src.proposals) ? src.proposals : [])
+    .map((raw) => normalizeProposal(raw, idSet, usedProposalIds))
+    .filter(Boolean);
 
   const annotations = (Array.isArray(src.annotations) ? src.annotations : [])
     .map(normalizeAnnotation)
     .filter(Boolean);
 
-  return { version: 1, nodesMeta, edgesMeta, annotations };
+  const permissionMode = PERMISSION_MODES.includes(src.permissionMode) ? src.permissionMode : "smart_guard";
+
+  return { version: META_VERSION, permissionMode, nodesMeta, edgesMeta, proposals, annotations };
 }
 
 export function getNode(canvasObj, id) {
