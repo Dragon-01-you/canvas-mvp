@@ -415,12 +415,12 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   }
 
   // 单锚点起手：不居中摆一块孤岛，而是把视线落回左上，右边留白等卡片长出来。
-  function requestHome(delay = 90) {
+  function requestHome(delay = 200) {
     setTimeout(() => {
       const inst = fitRef.current;
       if (!inst) return;
       if (window.innerWidth >= 900) inst.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 0 });
-      else inst.fitView({ padding: 0.16, duration: 0, maxZoom: 1 });
+      else inst.fitView({ padding: 0.24, duration: 0, maxZoom: 1 });
     }, delay);
   }
 
@@ -1038,7 +1038,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   function startSpotlight(nodeId) {
     setCtxMenu(null);
     setSpotlightId(nodeId);
-    notify("聚光模式：只留问题锚点与上游链路，Esc 或点空白退出");
   }
 
   function spotlightTextOf(spot) {
