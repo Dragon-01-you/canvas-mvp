@@ -12,6 +12,16 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { computeAncestorSpotlight } from "../src/ui/canvas-model.js";
+import {
+  arcGeometry,
+  filterSpecimens,
+  mergeSpecimens,
+  resolveActiveKey,
+  resolveJumpTarget,
+  scopeCounts,
+  splitSerial,
+  stepKey,
+} from "../src/ui/library-model.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, "..", "server.mjs");
@@ -1067,6 +1077,177 @@ async function main() {
     assert.equal(dupeTopic.isError, true, "同名主题匣竟然被重建了");
     assert.ok(String(dupeTopic.content[0].text).includes("已经存在"), "同名拒绝的提示不明确");
     ok("..／空白／同名三种建匣请求全被拒收，且没有多出任何目录");
+
+    console.log("22) 第 2 页标本回读：三章节解析、同名画布配对与 library-model 纯函数");
+    const specimenId = "标本匣";
+    const specimenDir = path.join(root, specimenId);
+    await fs.mkdir(specimenDir, { recursive: true });
+
+    // ① 一张已封存的知识卡：YAML 头 + 三章节正文 + 同名画布
+    const sealedStem = "07 · 网格列宽对不齐";
+    await fs.writeFile(
+      path.join(specimenDir, `${sealedStem}.canvas`),
+      `${JSON.stringify({
+        nodes: [card("spec-a", 8, 8, "### 网格列宽对不齐\n\n- 三列右缘差 3px", 240, 90)],
+        edges: [],
+      }, null, 2)}\n`,
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(specimenDir, `${sealedStem}.card.md`),
+      [
+        "---",
+        `title: "${sealedStem}"`,
+        `sourceCanvas: "${specimenId}/${sealedStem}.canvas"`,
+        'archivedAt: "2026-12-14T02:10:00.000Z"',
+        'tags: ["grid", "列宽"]',
+        'author: "human"',
+        "---",
+        "",
+        `# ${sealedStem}`,
+        "",
+        "## 解决什么",
+        "",
+        "三列卡片的右边缘永远差 3px，缩放到 110% 之后更明显。",
+        "",
+        "## 怎么做",
+        "",
+        "先写 grid-template-columns: repeat(3, minmax(0, 1fr))，再确认 gap 没有重复算进宽度。",
+        "",
+        "## 适用边界",
+        "",
+        "列宽被图片撑开的网格不适用：先给图片 max-width: 100%。",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // ② 一张还在想、没有知识卡的画布：只给草稿摘要
+    const draftStem = "02 · 表单提交后空白页";
+    await fs.writeFile(
+      path.join(specimenDir, `${draftStem}.canvas`),
+      `${JSON.stringify({
+        nodes: [card("spec-b", 16, 16, "### 表单提交后空白页\n\n- 点提交整页变白，脚本没拦住默认行为", 240, 90)],
+        edges: [],
+      }, null, 2)}\n`,
+      "utf8",
+    );
+
+    const specimenRes = await client.callTool({ name: "app_list_workspace_overview", arguments: {} });
+    const specimenBox = (specimenRes.structuredContent.folders || [])
+      .find((item) => item.folderId === specimenId);
+    assert.ok(specimenBox, "总览里没有这只标本匣");
+
+    const sealedItem = specimenBox.items.find((item) => (
+      item.kind === "card" && item.path === `${specimenId}/${sealedStem}.card.md`
+    ));
+    assert.ok(sealedItem, "总览没读到那张已封存的知识卡");
+    assert.ok(String(sealedItem.whatSolved).includes("右边缘永远差 3px"), "「解决什么」没回读出来");
+    assert.ok(String(sealedItem.howTo).includes("minmax(0, 1fr)"), "「怎么做」没回读出来");
+    assert.ok(String(sealedItem.boundary).includes("max-width: 100%"), "「适用边界」没回读出来");
+    assert.equal(sealedItem.archivedAt, "2026-12-14T02:10:00.000Z", "YAML 头里的归档时间没读出来");
+    assert.deepEqual(sealedItem.tags, ["grid", "列宽"], "标签没解析成数组");
+    assert.equal(
+      sealedItem.pairedCanvasPath,
+      `${specimenId}/${sealedStem}.canvas`,
+      "已封存卡没有配到同名画布",
+    );
+
+    const pairedCanvasItem = specimenBox.items.find((item) => (
+      item.kind === "canvas" && item.path === `${specimenId}/${sealedStem}.canvas`
+    ));
+    assert.equal(
+      pairedCanvasItem.archivedCardPath,
+      `${specimenId}/${sealedStem}.card.md`,
+      "同目录画布没认出自己已经被封存",
+    );
+
+    const draftItem = specimenBox.items.find((item) => (
+      item.kind === "canvas" && item.path === `${specimenId}/${draftStem}.canvas`
+    ));
+    assert.ok(draftItem, "总览没读到那张还在想的画布");
+    assert.ok(String(draftItem.draftSummary).includes("脚本没拦住默认行为"), "思考中的画布没读出草稿摘要");
+    assert.equal(draftItem.pairedCanvasPath, `${specimenId}/${draftStem}.canvas`, "思考中的画布没带自己的路径");
+    assert.equal(draftItem.archivedCardPath, "", "没封存的画布不该被标成已归档");
+    assert.equal(draftItem.title, draftStem, "文件名里的编号没保住");
+    ok("三章节正文、归档时间、标签与同名画布配对全部回读；没有知识卡的画布只给草稿摘要");
+
+    // ③ library-model 纯函数：合并、筛选、收敛、跳转校验
+    const specimenItems = [
+      {
+        kind: "card", title: "02 · 有画布的卡", path: "A/02 · 有画布的卡.card.md",
+        whatSolved: "甲", howTo: "乙", boundary: "丙", tags: ["x"],
+        pairedCanvasPath: "A/02 · 有画布的卡.canvas", mtimeMs: 30,
+      },
+      {
+        kind: "canvas", title: "02 · 有画布的卡", path: "A/02 · 有画布的卡.canvas",
+        draftSummary: "草稿一句", pairedCanvasPath: "A/02 · 有画布的卡.canvas",
+        archivedCardPath: "A/02 · 有画布的卡.card.md", mtimeMs: 20,
+      },
+      {
+        kind: "card", title: "01 · 纯独立卡", path: "A/01 · 纯独立卡.card.md",
+        whatSolved: "甲乙", howTo: "乙丙", boundary: "丙丁", tags: [],
+        pairedCanvasPath: "", mtimeMs: 10,
+      },
+      {
+        kind: "canvas", title: "03 · 还在想", path: "A/03 · 还在想.canvas",
+        draftSummary: "先想清楚谁卡住", pairedCanvasPath: "A/03 · 还在想.canvas", mtimeMs: 5,
+      },
+    ];
+    const specimens = mergeSpecimens(specimenItems);
+    assert.equal(specimens.length, 3, "同名卡与画布没有被合并成一张标本");
+    assert.deepEqual(specimens.map((item) => item.serial), ["01", "02", "03"], "标本没有按编号排好");
+    const mergedOne = specimens.find((item) => item.serial === "02");
+    assert.equal(mergedOne.sealed, true, "合并后丢了封存态");
+    assert.equal(mergedOne.whatSolved, "甲", "合并后没有以知识卡为正身");
+    assert.deepEqual(scopeCounts(specimens), { all: 3, sealed: 2, draft: 1 }, "三个范围的计数不对");
+    assert.equal(filterSpecimens(specimens, { scope: "sealed" }).length, 2, "已封存筛选不对");
+    assert.equal(filterSpecimens(specimens, { scope: "draft" }).length, 1, "待破壁筛选不对");
+    assert.equal(filterSpecimens(specimens, { query: "乙" }).length, 2, "关键词没筛到做法里的字");
+    assert.equal(filterSpecimens(specimens, { query: "先想清楚" }).length, 1, "关键词没筛到草稿摘要");
+    assert.equal(
+      resolveActiveKey(specimens, "不存在的卡"),
+      "01 · 纯独立卡",
+      "旧卡不在列表里时没有收敛到第一张可见卡",
+    );
+    const sealedOnly = filterSpecimens(specimens, { scope: "sealed" });
+    assert.equal(
+      resolveActiveKey(sealedOnly, "03 · 还在想"),
+      "01 · 纯独立卡",
+      "筛选把当前卡筛掉后没有立刻改口第一张",
+    );
+    assert.equal(stepKey(specimens, "01 · 纯独立卡", 1), "02 · 有画布的卡", "右移没走到下一张");
+    assert.equal(stepKey(specimens, "03 · 还在想", 1), "03 · 还在想", "右移到头还绕回另一端");
+    assert.equal(stepKey(specimens, "01 · 纯独立卡", -1), "01 · 纯独立卡", "左移到头还绕回另一端");
+
+    const jumpPaired = resolveJumpTarget(specimens.find((item) => item.serial === "02"));
+    assert.equal(jumpPaired.ok, true, "配了画布却不放行跳转");
+    assert.equal(jumpPaired.canvasPath, "A/02 · 有画布的卡.canvas", "跳转路径不对");
+    const jumpBare = resolveJumpTarget(specimens.find((item) => item.serial === "01"));
+    assert.equal(jumpBare.ok, false, "没有画布的卡竟然放行了跳转");
+    assert.equal(jumpBare.reason, "no-pair", "缺配对的拦截原因写错了");
+    assert.ok(String(jumpBare.message).includes("纯独立卡"), "缺配对的提示没说清是哪张卡");
+    assert.equal(jumpBare.canvasPath, "A/01 · 纯独立卡.canvas", "没给出按这张卡开画布的落点");
+    assert.equal(resolveJumpTarget(null).ok, false, "空标本没有安全拦截");
+
+    assert.deepEqual(
+      splitSerial("06 · flex 撑不满高"),
+      { serial: "06", serialNumber: 6, name: "flex 撑不满高" },
+      "标题里的编号没拆对",
+    );
+    assert.equal(splitSerial("没编号的卡").serialNumber, null, "没有编号却硬塞了一个");
+    assert.deepEqual(
+      arcGeometry(1),
+      { offset: 1, distance: 1, lift: -20, rotate: 4.5, scale: 0.86 },
+      "相邻翼的上抬 / 外旋 / 缩放不对",
+    );
+    assert.deepEqual(
+      arcGeometry(-2),
+      { offset: -2, distance: 2, lift: -48, rotate: -9, scale: 0.82 },
+      "第二对翼的抛物线不对",
+    );
+    assert.equal(arcGeometry(0).lift, 0, "正中那张不该上抬");
+    ok("合并、三范围筛选、激活卡收敛、游标到头即停、缺配对安全拦截与 U 弧几何全部按契约");
 
     console.log(`\n全部 ${passed} 组断言通过`);  } finally {
     await client.close().catch(() => {});

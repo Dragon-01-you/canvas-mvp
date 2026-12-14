@@ -256,7 +256,7 @@ export function HomePage({
                     folder={slot.folder}
                     variant={index % 3}
                     copy={copy}
-                    onOpen={onOpenLibrary}
+                    onOpen={(picked) => onOpenLibrary(picked, pageIndex * PER_PAGE + index + 1)}
                   />
                 );
               }

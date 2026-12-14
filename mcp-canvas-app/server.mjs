@@ -1063,6 +1063,134 @@ function headingOf(markdown) {
   return line.length > 42 ? `${line.slice(0, 42)}…` : line;
 }
 
+/** 知识卡三章节的别名表：中英两套写法都认，key 顺序就是 WHY → HOW → BOUNDARY。 */
+const CARD_SECTIONS = {
+  whatSolved: ["解决什么", "破局因果", "why"],
+  howTo: ["怎么做", "最小动作", "how"],
+  boundary: ["适用边界", "边界", "boundary"],
+};
+
+/** 小标题归到哪一栏：认不出就返回空串，不硬塞。 */
+function sectionKeyOf(heading) {
+  const text = String(heading || "").replace(/[#*`]/g, "").replace(/\s+/g, "").toLowerCase();
+  if (!text) return "";
+  for (const [key, aliases] of Object.entries(CARD_SECTIONS)) {
+    if (aliases.some((alias) => text.includes(alias))) return key;
+  }
+  return "";
+}
+
+/** 知识卡正文按 `## 小标题` 切段；顺带兼容 `- 解决什么：…` 这种单行旧写法。 */
+function parseCardSections(markdown) {
+  const out = { whatSolved: "", howTo: "", boundary: "" };
+  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+  const bucket = { whatSolved: [], howTo: [], boundary: [] };
+  let current = "";
+  for (const line of lines) {
+    const head = line.match(/^##\s+(.+?)\s*$/);
+    if (head) {
+      current = sectionKeyOf(head[1]);
+      continue;
+    }
+    if (/^#\s+/.test(line)) {
+      current = "";
+      continue;
+    }
+    if (!current) continue;
+    bucket[current].push(line);
+  }
+  for (const key of Object.keys(out)) out[key] = bucket[key].join("\n").trim();
+  if (!out.whatSolved || !out.howTo || !out.boundary) {
+    for (const line of lines) {
+      const bullet = line.match(/^\s*[-*]\s*([^：:]{2,10})[：:]\s*(.+)$/);
+      if (!bullet) continue;
+      const key = sectionKeyOf(bullet[1]);
+      if (key && !out[key]) out[key] = bullet[2].trim();
+    }
+  }
+  return out;
+}
+
+/** YAML 头只取用得到的几个键：标题、归档时间与标签。 */
+function frontMatterOf(markdown) {
+  const raw = String(markdown || "").replace(/\r\n/g, "\n");
+  const hit = raw.match(/^---\n([\s\S]*?)\n---/);
+  const map = {};
+  if (!hit) return map;
+  for (const line of hit[1].split("\n")) {
+    const kv = line.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
+    if (!kv) continue;
+    map[kv[1]] = kv[2].trim().replace(/^["']|["']$/g, "");
+  }
+  return map;
+}
+
+/** 标签：`["flex", "高度"]` 与 `flex, 高度` 两种写法都吃。 */
+function tagsOf(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return [];
+  return raw
+    .replace(/^\[|\]$/g, "")
+    .split(/[,，]/)
+    .map((item) => item.trim().replace(/^["']|["']$/g, ""))
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
+/** 一张 .card.md 回读成三栏 + 标签 + 归档时间。 */
+async function readCardInfo(absPath) {
+  const raw = await readTextSafe(absPath);
+  const front = frontMatterOf(raw);
+  const sections = parseCardSections(raw);
+  return {
+    title: headingOf(raw),
+    whatSolved: sections.whatSolved,
+    howTo: sections.howTo,
+    boundary: sections.boundary,
+    archivedAt: front.archivedAt || front.archived_at || "",
+    tags: tagsOf(front.tags),
+  };
+}
+
+function stemOf(filePath) {
+  return String(filePath || "")
+    .split("/").pop()
+    .replace(/\.card\.md$/i, "")
+    .replace(/\.canvas$/i, "");
+}
+
+/** 文件名自带 `06 ·` 这种编号：编号优先留着，别被锚点里另写的标题盖掉。 */
+function hasSerialPrefix(text) {
+  return /^\d{1,3}\s*[·・.、:：-]/.test(String(text || "").trim());
+}
+
+/** 画布首张锚点卡：按内存里的坐标从左上角取第一张，给思考中的卡兜一句摘要。 */
+async function readCanvasDraft(absPath) {
+  const raw = await readTextSafe(absPath);
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { title: "", summary: "" };
+  }
+  const nodes = Array.isArray(parsed && parsed.nodes) ? parsed.nodes : [];
+  const texts = nodes
+    .filter((node) => node && typeof node.text === "string" && node.text.trim())
+    .sort((a, b) => (
+      (Number(a.y) || 0) - (Number(b.y) || 0) || (Number(a.x) || 0) - (Number(b.x) || 0)
+    ));
+  const first = texts[0];
+  if (!first) return { title: "", summary: "" };
+  const lines = first.text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/^#{1,6}\s*/, "").replace(/^[-*]\s*/, "").trim())
+    .filter(Boolean);
+  const title = (lines[0] || "").slice(0, 42);
+  const summary = lines.slice(1).join(" ").replace(/\s+/g, " ").trim().slice(0, 64);
+  return { title, summary };
+}
+
 /** 技能文件摘要：跳过标题行与 YAML 头，取第一句能读的话。 */
 function summaryOf(raw) {
   const lines = String(raw || "").split("\n");
@@ -1081,7 +1209,7 @@ function summaryOf(raw) {
   return "";
 }
 
-/** 一个目录里（可下探两层）的 .canvas 与 .card.md，按修改时间倒序。 */
+/** 一个目录里（可下探两层）的 .canvas 与 .card.md，扫描时就顺手读回内容。 */
 async function collectTopicFiles(dirAbs, depth = 2) {
   const canvases = [];
   const cards = [];
@@ -1106,24 +1234,73 @@ async function collectTopicFiles(dirAbs, depth = 2) {
     if (/\.canvas$/i.test(entry.name)) {
       canvases.push({ path: relOf(full), title: entry.name.replace(/\.canvas$/i, ""), mtimeMs });
     } else if (/\.card\.md$/i.test(entry.name)) {
-      const title = headingOf(await readTextSafe(full)) || entry.name.replace(/\.card\.md$/i, "");
-      cards.push({ path: relOf(full), title, mtimeMs });
+      const info = await readCardInfo(full);
+      cards.push({
+        path: relOf(full),
+        title: info.title || entry.name.replace(/\.card\.md$/i, ""),
+        mtimeMs,
+        whatSolved: info.whatSolved,
+        howTo: info.howTo,
+        boundary: info.boundary,
+        archivedAt: info.archivedAt,
+        tags: info.tags,
+      });
     }
   }
   return { canvases, cards };
 }
 
+/**
+ * 主题匣条目：知识卡三栏回读 + 同名画布配对。
+ * 已有 .card.md 的画布不再单独算一张「无头绪空卡」，它跟着那张卡一起出现。
+ */
+async function topicItemsOf(canvases, cards) {
+  const canvasByStem = new Map(canvases.map((item) => [stemOf(item.path), item]));
+  const cardByStem = new Map(cards.map((item) => [stemOf(item.path), item]));
+  const items = [];
+
+  for (const card of cards) {
+    const paired = canvasByStem.get(stemOf(card.path));
+    items.push({
+      kind: "card",
+      title: card.title,
+      path: card.path,
+      mtimeMs: card.mtimeMs,
+      whatSolved: card.whatSolved,
+      howTo: card.howTo,
+      boundary: card.boundary,
+      archivedAt: card.archivedAt,
+      tags: card.tags,
+      pairedCanvasPath: paired ? paired.path : "",
+    });
+  }
+
+  for (const canvas of canvases) {
+    const stem = stemOf(canvas.path);
+    const card = cardByStem.get(stem);
+    const draft = card ? { title: "", summary: "" } : await readCanvasDraft(path.resolve(VAULT_ROOT, canvas.path));
+    const draftTitle = hasSerialPrefix(canvas.title) ? canvas.title : (draft.title || canvas.title);
+    items.push({
+      kind: "canvas",
+      title: card ? card.title : draftTitle,
+      path: canvas.path,
+      mtimeMs: canvas.mtimeMs,
+      draftSummary: draft.summary,
+      pairedCanvasPath: canvas.path,
+      archivedCardPath: card ? card.path : "",
+    });
+  }
+
+  return items.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
 /** 主题匣汇总：封存（.card.md）与待破（.canvas）两笔账分开放，前端直接读。 */
-function folderEntryOf(folderId, title, canvases, cards) {
-  const items = [
-    ...canvases.map((item) => ({ kind: "canvas", title: item.title, path: item.path, mtimeMs: item.mtimeMs })),
-    ...cards.map((item) => ({ kind: "card", title: item.title, path: item.path, mtimeMs: item.mtimeMs })),
-  ].sort((a, b) => b.mtimeMs - a.mtimeMs);
+function folderEntryOf(folderId, title, items) {
   return {
     folderId,
     title,
-    sealedCount: cards.length,
-    activeCount: canvases.length,
+    sealedCount: items.filter((item) => item.kind === "card").length,
+    activeCount: items.filter((item) => item.kind === "canvas").length,
     latestCardTitle: items.length ? items[0].title : "",
     items,
   };
@@ -1198,7 +1375,7 @@ registerAppTool(
       // 根目录画布自成一只「未归匣」：不硬塞进任何主题目录。
       const rootFiles = await collectTopicFiles(VAULT_ROOT, 0);
       if (rootFiles.canvases.length || rootFiles.cards.length) {
-        folders.push(folderEntryOf("", "根目录", rootFiles.canvases, rootFiles.cards));
+        folders.push(folderEntryOf("", "根目录", await topicItemsOf(rootFiles.canvases, rootFiles.cards)));
       }
 
       const entries = await fs.readdir(VAULT_ROOT, { withFileTypes: true }).catch(() => []);
@@ -1208,7 +1385,7 @@ registerAppTool(
         const dirAbs = path.join(VAULT_ROOT, entry.name);
         const found = await collectTopicFiles(dirAbs);
         if (!found.canvases.length && !found.cards.length) continue;
-        folders.push(folderEntryOf(entry.name, entry.name, found.canvases, found.cards));
+        folders.push(folderEntryOf(entry.name, entry.name, await topicItemsOf(found.canvases, found.cards)));
       }
       folders.sort((a, b) => {
         const at = a.items.length ? a.items[0].mtimeMs : 0;
@@ -1393,9 +1570,11 @@ registerAppTool(
       "把本人手写的「解决什么 / 怎么做 / 适用边界」写进与画布同目录配对的 <stem>.card.md。",
       "三栏任意一栏为空或只有空白就直接拒收，不接受空白过关，也不提供任何代写通道。",
       "同时回写 <name>.canvas.meta.json 的 verifiedAt 与 knowledgeCardPath，并在 <name>.log.md 追加一条只读收口记录。",
+      "传 cardPath 时改为原地修订一张已存在的 .card.md（第 2 页单击三栏后落盘用），有同名画布就顺带回写元数据，没有就只改这张卡。",
     ].join(""),
     inputSchema: {
       canvasPath: z.string().optional().describe("画布路径，省略则用默认画布；知识卡落在它同目录"),
+      cardPath: z.string().optional().describe("原地修订已存在的 .card.md 时传它的路径，省略则按 canvasPath 同名推导"),
       title: z.string().describe("知识卡标题，本人改写后的题目"),
       whatSolved: z.string().describe("解决什么：这轮到底解决了谁的什么问题"),
       howTo: z.string().describe("怎么做：本人真实走过的步骤"),
@@ -1405,7 +1584,27 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const rawCardPath = String((args && args.cardPath) || "").trim();
+      let target = null;
+      let cardTarget = null;
+      if (rawCardPath) {
+        cardTarget = resolveVaultPath(rawCardPath);
+        if (!/\.card\.md$/i.test(cardTarget)) {
+          return fail(`这里只改 .card.md 知识卡：${rawCardPath}`);
+        }
+        if (!(await statSafe(cardTarget))) {
+          return fail(`没有这张知识卡：${rawCardPath}。先在画布上收口写一张，再来改它。`);
+        }
+        // 有同名画布就一起回写元数据；纯独立卡片没有画布，只改这一张卡。
+        const paired = cardTarget.replace(/\.card\.md$/i, ".canvas");
+        target = (await statSafe(paired)) ? paired : null;
+      } else {
+        target = resolveCanvasPath(args && args.canvasPath);
+        cardTarget = knowledgeCardPathOf(target);
+        // 再走一次工作区越界检查：落点必须在 vault 内，绝不写到外面去。
+        resolveVaultFile(relOf(cardTarget));
+      }
+
       const title = String((args && args.title) || "").replace(/\s+/g, " ").trim();
       const whatSolved = String((args && args.whatSolved) || "").trim();
       const howTo = String((args && args.howTo) || "").trim();
@@ -1415,14 +1614,13 @@ registerAppTool(
       if (!howTo) return fail("「怎么做」是空的：这一栏必须本人手写，不能空白过关");
       if (!boundary) return fail("「适用边界」是空的：这一栏必须本人手写，不能空白过关");
 
-      const cardTarget = knowledgeCardPathOf(target);
-      // 再走一次工作区越界检查：落点必须在 vault 内，绝不写到外面去。
-      resolveVaultFile(relOf(cardTarget));
-      const canvasPath = relOf(target);
+      const canvasPath = target ? relOf(target) : "";
+      // 纯独立卡片没有配对画布：沿用原来那张卡自己记着的来源，不凭空改写来源。
+      const sourceCanvas = canvasPath || (rawCardPath ? frontMatterOf(await readTextSafe(cardTarget)).sourceCanvas || "" : "");
       const archivedAt = new Date().toISOString();
       const markdown = buildKnowledgeCardMarkdown({
         title,
-        sourceCanvas: canvasPath,
+        sourceCanvas,
         archivedAt,
         whatSolved,
         howTo,
@@ -1431,24 +1629,26 @@ registerAppTool(
       await writeFileAtomic(cardTarget, markdown);
       const cardPath = relOf(cardTarget);
 
-      const data = await readCanvas(target);
-      const cleanMeta = reconcileMeta(data.canvas, {
-        ...data.meta,
-        verifiedAt: archivedAt,
-        knowledgeCardPath: cardPath,
-      });
-      await writeFileAtomic(`${target}.meta.json`, `${JSON.stringify(cleanMeta, null, 2)}\n`);
-      await appendGrowthLog(target, {
-        action: "本人手写收口",
-        changedNodes: 0,
-        at: archivedAt,
-        note: `知识卡 ${cardPath}`,
-      });
+      if (target) {
+        const data = await readCanvas(target);
+        const cleanMeta = reconcileMeta(data.canvas, {
+          ...data.meta,
+          verifiedAt: archivedAt,
+          knowledgeCardPath: cardPath,
+        });
+        await writeFileAtomic(`${target}.meta.json`, `${JSON.stringify(cleanMeta, null, 2)}\n`);
+        await appendGrowthLog(target, {
+          action: "本人手写收口",
+          changedNodes: 0,
+          at: archivedAt,
+          note: `知识卡 ${cardPath}`,
+        });
+      }
       await appendLog({ kind: "knowledge_card", canvasPath, cardPath });
 
       return {
         content: [textBlock(`已写入知识卡 ${cardPath}：三栏均为本人手写，未经任何代写。`)],
-        structuredContent: { cardPath, verifiedAt: archivedAt, canvasPath },
+        structuredContent: { cardPath, verifiedAt: archivedAt, canvasPath, pairedCanvasPath: canvasPath },
       };
     } catch (err) {
       return fail(err.message || String(err));

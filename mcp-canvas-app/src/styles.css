@@ -1965,122 +1965,695 @@ html, body {
   pointer-events: none;
 }
 
-/* —— 第 2 页过渡书匣：只做干净可用的清单，不抢第 3 页 —— */
+/* ============================================================
+   第 2 页 · 藏书标本检阅
+   开口向上的 0° 微笑 U 弧 + 四象限主卡 + 底部 2D 游标琴键轨。
+   一处编号：只有正中那块游标滑块印编号，刻度上一条数字都不重复。
+   一处磨砂：全页只有盲测遮罩一层 backdrop-filter。
+   ============================================================ */
+
+:root[data-theme="light"] .library {
+  --grid-line: rgba(119, 123, 110, 0.07);
+  --deck-paper: #faf9f6;
+  --deck-base: #eae4d7;
+  --wing-bg: #eae4d7;
+  --wing-bg-sealed: #e4ded3;
+  --cursor-bg: #171615;
+  --cursor-ink: #faf9f6;
+  --blind-sheet: rgba(250, 249, 246, 0.42);
+}
+
+:root[data-theme="dark"] .library {
+  --grid-line: rgba(237, 234, 227, 0.05);
+  --deck-paper: #1f1e1d;
+  --deck-base: #171615;
+  --wing-bg: #1f1e1d;
+  --wing-bg-sealed: #242321;
+  --cursor-bg: #edeae3;
+  --cursor-ink: #0b0b0a;
+  --blind-sheet: rgba(23, 22, 21, 0.5);
+}
+
+/* 底纸保留极淡建筑网格：卡片放得再大，后面的格子也不糊成一团。 */
+.library {
+  background-color: var(--stage);
+  background-image:
+    radial-gradient(var(--dot) 1px, transparent 1px),
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 24px 24px, 96px 96px, 96px 96px;
+  background-position: -12px -12px, 0 0, 0 0;
+}
+
+.library-bar {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 30px 10px;
+}
+
 .lib-head {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  gap: 14px;
   min-width: 0;
+}
+
+.lib-crumb {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lib-folder-no {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--vermilion-ink);
+}
+
+.lib-crumb-dot {
+  font-size: 10px;
+  color: var(--ink-3);
 }
 
 .lib-title {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.01em;
+  max-width: 30vw;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.lib-counts {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
-  color: var(--ink-3);
-  white-space: nowrap;
-}
-
-.lib-body {
-  position: relative;
-  z-index: 3;
-  flex: 1;
-  min-height: 0;
-  max-width: 1080px;
-  padding: 6px 34px 34px;
-  overflow: auto;
-}
-
-.lib-lead {
-  margin: 12px 0 22px;
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
-}
-
-.lib-group + .lib-group { margin-top: 26px; }
-
-.lib-group-head {
+/* 三个筛选胶囊：点谁只留谁，数字永远跟着筛选前的全量走。 */
+.lib-pills {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--hairline);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  color: var(--ink-3);
-}
-
-.lib-group-head span { color: var(--ink-2); }
-
-.lib-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.lib-row {
-  display: grid;
-  grid-template-columns: 58px minmax(0, 1.2fr) minmax(0, 1fr) 18px;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 6px;
-  border: none;
-  border-bottom: 1px solid var(--hairline-soft);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition: background 160ms var(--ease-out);
+  gap: 0;
 }
 
-.lib-row:hover { background: var(--hairline-soft); }
+.lib-pill {
+  padding: 4px 9px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+}
 
-.lib-no {
+.lib-pill:hover { color: var(--ink-2); }
+.lib-pill[data-on="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+
+.lib-pill-count {
+  margin-left: 3px;
   font-family: var(--font-mono);
   font-size: 8.5px;
   letter-spacing: 0.08em;
   color: var(--ink-3);
 }
 
-.lib-name {
-  font-size: 12px;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.lib-pill[data-on="true"] .lib-pill-count { color: var(--vermilion-ink); }
+
+/* 无框检索：只有一条极轻底线，不套厚重圆框。 */
+.lib-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 218px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--hairline);
+  transition: border-color 160ms var(--ease-out);
 }
 
-.lib-row.is-sealed .lib-no { color: var(--vermilion); }
+.lib-search:focus-within { border-bottom-color: var(--ink-2); }
 
-.lib-path {
+.lib-search-slash {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--vermilion-ink);
+}
+
+.lib-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.lib-search-input::placeholder { color: var(--ink-3); }
+
+.lib-search-clear {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lib-search-clear:hover { color: var(--ink); }
+
+.lib-body {
+  position: relative;
+  z-index: 3;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 20px 140px;
+  overflow: hidden auto;
+  overflow-x: hidden;
+}
+
+.lib-hint {
+  margin: 18px 0 0;
   font-family: var(--font-mono);
   font-size: 9px;
+  letter-spacing: 0.05em;
   color: var(--ink-3);
+  text-align: center;
+}
+
+.lib-empty { margin: auto; }
+
+/* —— 微笑 U 弧：两翼哑光窄签沿抛物线抬升，中央主卡 0° 正位 —— */
+
+.deck {
+  width: 100%;
+  max-width: 1360px;
+  display: flex;
+  justify-content: center;
+  flex: none;
+}
+
+.deck-arc {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.wing {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  margin-top: calc(46px + var(--lift, 0px));
+  padding: 8px 9px 9px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--wing-bg);
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--hairline-soft), 0 12px 20px -18px rgba(36, 37, 27, 0.42);
+  transform: rotate(var(--rot, 0deg)) scale(var(--scale, 1));
+  transform-origin: 50% 100%;
+  transition:
+    transform 380ms var(--ease-out),
+    opacity 260ms var(--ease-out),
+    filter 260ms var(--ease-out),
+    background 200ms var(--ease-out);
+}
+
+.wing.is-sealed { background: var(--wing-bg-sealed); }
+.wing:hover { color: var(--ink); filter: brightness(1.02); }
+.wing:focus-visible { outline: 1px solid var(--ink-3); outline-offset: 2px; }
+
+.wing-no {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--ink-3);
+}
+
+.wing-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.wing-seal {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 4px;
+  height: 4px;
+  background: var(--vermilion);
+  border-radius: 1px;
+}
+
+/* 展看时：只让两侧退隐卡柔焦，底层网格一条都不动。 */
+.deck.is-focused .wing {
+  filter: blur(3px);
+  opacity: 0.72;
+}
+
+.deck.is-focused .wing:hover {
+  filter: blur(1px);
+  opacity: 0.9;
+}
+
+/* —— 中央主卡：四个象限 + 一条衬底边界栏 —— */
+
+.spec-card {
+  position: relative;
+  flex: 0 1 var(--deck-card-w, 660px);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 152px;
+  grid-template-areas:
+    "top plot"
+    "lower lower";
+  column-gap: 16px;
+  padding: 20px 22px 0;
+  border-radius: 3px;
+  background: var(--deck-paper);
+  box-shadow:
+    0 1px 0 rgba(26, 25, 23, 0.05),
+    0 24px 46px -32px rgba(36, 37, 27, 0.38);
+  animation: spec-rise 340ms var(--ease-out);
+  transition: transform 340ms var(--ease-out), box-shadow 340ms var(--ease-out);
+}
+
+.deck.is-focused .spec-card {
+  transform: scale(1.018);
+  box-shadow:
+    0 1px 0 rgba(26, 25, 23, 0.05),
+    0 32px 58px -30px rgba(36, 37, 27, 0.42);
+}
+
+@keyframes spec-rise {
+  from { opacity: 0.5; transform: translateY(10px) scale(0.988); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.spec-top {
+  grid-area: top;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.spec-id {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.spec-no {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+.spec-state {
+  padding: 1px 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: var(--ink-3);
+}
+
+.spec-state.is-sealed {
+  border-color: var(--vermilion);
+  color: var(--vermilion-ink);
+}
+
+.spec-title {
+  margin: 9px 0 10px;
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.spec-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.spec-tag {
+  padding: 2px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: var(--ink-3);
+}
+
+.spec-tag.is-quiet { border-style: dashed; }
+
+/* 右上角：1px 单色几何制图线稿 */
+.spec-plot {
+  grid-area: plot;
+  margin: 0;
+  align-self: start;
+  justify-self: end;
+  width: 100%;
+  color: var(--ink-3);
+  opacity: 0.86;
+}
+
+.spec-plot svg { display: block; width: 100%; height: auto; }
+
+/* 展看 / 收回：一只小控制，浮在卡片右上肩 */
+.spec-zoom {
+  position: absolute;
+  top: -24px;
+  right: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: var(--stage);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+}
+
+.spec-zoom:hover { color: var(--ink); border-color: var(--ink-3); }
+
+.spec-lower {
+  position: relative;
+  grid-area: lower;
+  display: grid;
+  grid-template-rows: auto auto auto;
+  margin: 16px -22px 0;
+}
+
+.spec-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-top: 1px solid var(--hairline);
+}
+
+.spec-cell {
+  min-width: 0;
+  padding: 12px 18px 14px;
+}
+
+.spec-pair > .spec-cell + .spec-cell { border-left: 1px solid var(--hairline); }
+
+.spec-label {
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--ink-3);
+}
+
+.editable-text {
+  margin: 0;
+  border-radius: 2px;
+  font-size: 12.5px;
+  line-height: 1.85;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+  outline: none;
+  transition: background 160ms var(--ease-out);
+}
+
+.editable-text:hover { background: var(--hairline-soft); }
+.editable-text:focus-visible { box-shadow: 0 0 0 1px var(--ink-3); }
+.editable-text.is-empty { color: var(--ink-3); }
+
+.spec-input {
+  display: block;
+  width: 100%;
+  min-height: 78px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.8;
+  resize: vertical;
+  outline: none;
+}
+
+.spec-input:focus { border-color: var(--ink-3); }
+
+.spec-save-hint {
+  display: block;
+  margin-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  color: var(--ink-3);
+}
+
+/* 衬底栏：适用边界压在一层稍沉的纸色上 */
+.spec-base {
+  position: relative;
+  border-top: 1px solid var(--hairline);
+  background: var(--deck-base);
+}
+
+.spec-base .spec-cell { padding: 10px 18px 12px; }
+
+/* 已封存的标本：右缘冲裁出一枚 8px 朱砂半圆，像打孔验真 */
+.spec-notch {
+  position: absolute;
+  right: 0;
+  top: 14px;
+  width: 8px;
+  height: 16px;
+  border-radius: 8px 0 0 8px;
+  background: var(--vermilion);
+}
+
+.spec-acts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 18px 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.spec-origin {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.lib-go {
+/* 按住空格：只盖下半区，标题与微图保持完全清晰 */
+.spec-blind {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-top: 1px solid var(--hairline);
+  background: var(--blind-sheet);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  color: var(--ink-2);
   font-size: 11px;
-  color: var(--ink-3);
-  text-align: right;
+  letter-spacing: 0.12em;
+  animation: spec-blind-in 120ms var(--ease-out);
 }
 
-.lib-row:hover .lib-go { color: var(--vermilion-ink); }
+.spec-blind-mark {
+  font-size: 18px;
+  line-height: 1;
+  color: var(--vermilion-ink);
+}
+
+@keyframes spec-blind-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* —— 底部 2D 游标琴键轨：刻度只有长短线，编号只在滑块里 —— */
+
+.vernier {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  z-index: 6;
+  width: min(860px, calc(100vw - 44px));
+  height: 44px;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.vernier:focus-visible { box-shadow: 0 0 0 1px var(--ink-3); }
+
+.vernier-scale {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vernier-rail-line {
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  top: 30px;
+  height: 1px;
+  background: var(--rule);
+}
+
+.vernier-tick {
+  position: absolute;
+  top: 30px;
+  width: 1px;
+  height: 5px;
+  background: var(--ink-3);
+  opacity: 0.5;
+  transform: translateX(-50%);
+}
+
+.vernier-tick.is-key {
+  top: 22px;
+  width: 1px;
+  height: 17px;
+  background: var(--ink-2);
+  opacity: 0.85;
+}
+
+.vernier-bookmark {
+  position: absolute;
+  left: 0;
+  top: -7px;
+  width: 4px;
+  height: 4px;
+  background: var(--vermilion);
+  transform: translateX(-50%);
+}
+
+.vernier-cursor {
+  position: absolute;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 30px;
+  height: 80px;
+  padding: 7px 0 8px;
+  border-radius: 2px;
+  background: var(--cursor-bg);
+  color: var(--cursor-ink);
+  box-shadow: 0 12px 22px -14px rgba(0, 0, 0, 0.55);
+  transform: translateX(-50%);
+  transition: left 320ms var(--ease-out);
+  pointer-events: none;
+}
+
+.vernier-no {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.vernier-name {
+  max-height: 56px;
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  opacity: 0.86;
+}
+
+@media (max-width: 1180px) {
+  .spec-card { --deck-card-w: 560px; }
+  .spec-title { font-size: 22px; }
+}
+
+@media (max-width: 900px) {
+  .library-bar { flex-wrap: wrap; row-gap: 8px; padding: 12px 20px 8px; }
+  .lib-title { max-width: 44vw; }
+  .lib-search { min-width: 170px; }
+  .spec-card { grid-template-columns: minmax(0, 1fr) 118px; }
+}
+
+@media (max-width: 680px) {
+  .library-bar { padding: 10px 16px 6px; }
+  .lib-head { gap: 10px; flex-wrap: wrap; }
+  .lib-pills { order: 3; }
+  .lib-search { min-width: 132px; }
+  .deck-arc { gap: 8px; }
+  .spec-card {
+    --deck-card-w: 100%;
+    grid-template-columns: minmax(0, 1fr) 96px;
+    padding: 16px 16px 0;
+  }
+  .spec-lower { margin: 14px -16px 0; }
+  .spec-title { font-size: 20px; }
+  .spec-input { min-height: 88px; }
+  .spec-acts { padding: 6px 14px 9px; }
+  .spec-origin { display: none; }
+  .vernier { width: calc(100vw - 24px); bottom: 18px; }
+  .lib-body { padding: 30px 12px 132px; }
+}
+
+@media (max-width: 480px) {
+  .lib-title { max-width: 52vw; font-size: 13px; }
+  .lib-pill { padding: 4px 6px; font-size: 10px; }
+  .spec-card { grid-template-columns: minmax(0, 1fr) 76px; column-gap: 10px; }
+  .spec-no { font-size: 17px; }
+  .spec-title { font-size: 18px; }
+  .spec-pair { grid-template-columns: minmax(0, 1fr); }
+  .spec-pair > .spec-cell + .spec-cell { border-left: 0; border-top: 1px solid var(--hairline); }
+  .editable-text { font-size: 12px; line-height: 1.8; }
+  .spec-zoom { top: -22px; font-size: 8.5px; padding: 2px 6px; }
+  .lib-hint { font-size: 8.5px; line-height: 1.7; }
+}
 
 @media (max-width: 1080px) {
   .home { overflow: auto; }
@@ -2088,7 +2661,6 @@ html, body {
   .home-split { grid-template-columns: 1fr; grid-template-rows: auto; }
   .home-left { padding: 8px 24px 22px; gap: 20px; }
   .home-right { min-height: 540px; padding: 0 24px 26px; }
-  .lib-body { padding: 4px 24px 28px; }
   .guide-card { left: 24px; bottom: 90px; }
 }
 
@@ -2104,8 +2676,6 @@ html, body {
     margin: 0;
   }
   .home-right { min-height: 780px; }
-  .lib-row { grid-template-columns: 48px minmax(0, 1fr) 16px; }
-  .lib-path { display: none; }
   .skill-drawer { width: 100vw; }
 }
 
@@ -2128,7 +2698,6 @@ html, body {
   }
   .folder-card { padding: 14px 12px 0; }
   .home-sign { justify-content: flex-start; }
-  .lib-body { padding: 4px 16px 24px; }
   .guide-card { left: 16px; right: 16px; width: auto; bottom: 80px; }
 }
 

@@ -108,6 +108,7 @@ function Shell({ bridge }) {
   const [lang, setLang] = useState(readLang);
   const [mode, setMode] = useState("boot");
   const [libraryFolder, setLibraryFolder] = useState(null);
+  const [libraryNo, setLibraryNo] = useState(1);
   const wbRef = useRef(null);
 
   const copy = copyOf(lang);
@@ -147,8 +148,9 @@ function Shell({ bridge }) {
     api.openStandaloneCanvas(canvasPath, titleText);
   }
 
-  function openLibrary(folder) {
+  function openLibrary(folder, folderNo) {
     setLibraryFolder(folder);
+    setLibraryNo(Number(folderNo) || 1);
     setPage("library");
   }
 
@@ -165,7 +167,14 @@ function Shell({ bridge }) {
       sealedCount: 0,
       activeCount: 1,
       latestCardTitle: title,
-      items: [{ kind: "canvas", title, path: `${title}/${title}.canvas`, mtimeMs: Date.now() }],
+      items: [{
+        kind: "canvas",
+        title,
+        path: `${title}/${title}.canvas`,
+        mtimeMs: Date.now(),
+        pairedCanvasPath: `${title}/${title}.canvas`,
+        draftSummary: "刚起的单锚点画布：先写清谁卡住、卡在什么现象。",
+      }],
     };
     addDemoFolder(folder);
     await openCanvas(folder.items[0].path, title);
@@ -198,6 +207,7 @@ function Shell({ bridge }) {
       {page === "library" ? (
         <LibraryPage
           folder={libraryFolder}
+          folderNo={libraryNo}
           copy={copy}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -205,6 +215,13 @@ function Shell({ bridge }) {
           onLang={setLang}
           onBack={() => setPage("home")}
           onOpenCanvas={openCanvas}
+          onCreateCanvas={(payload) => {
+            const api = wbRef.current;
+            if (!api || typeof api.createSpecimenCanvas !== "function") return Promise.resolve();
+            return api.createSpecimenCanvas(payload);
+          }}
+          bridge={bridge}
+          live={mode === "live"}
         />
       ) : null}
     </>
@@ -1129,10 +1146,18 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
-  async function createCanvas(rawName) {
-    const name = rawName.replace(/\.canvas$/i, "").trim();
+  async function createCanvas(rawName, options = {}) {
+    const name = String(rawName || "").replace(/\.canvas$/i, "").trim();
     if (!name) return;
-    const canvasPath = `${name}.canvas`;
+    const dir = String(options.dir || "").replace(/^\/+|\/+$/g, "");
+    const canvasPath = dir ? `${dir}/${name}.canvas` : `${name}.canvas`;
+    const summary = String(options.summary || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const seed = [
+      `### ${String(options.title || name).trim()}`,
+      "",
+      summary ? `- 从这张标本卡来：${summary}` : "- 现在卡住的具体现象：",
+      "- 做到什么程度算解决：",
+    ].join("\n");
     try {
       await bridge.applyLayoutOps({
         canvasPath,
@@ -1145,7 +1170,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           y: 80,
           width: 380,
           height: 180,
-          text: `### ${name}\n\n- 现在卡住的具体现象：\n- 做到什么程度算解决：`,
+          text: seed,
         }],
       });
       const fresh = await bridge.loadCanvas(canvasPath);
@@ -1157,8 +1182,23 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
-  async function openFiles() {
-    setShowFiles((open) => !open);
+  /** 第 2 页用标本卡开画布：联机就落一张真画布，独立预览只起一张本地单锚点。 */
+  async function createSpecimenCanvas(payload = {}) {
+    const name = String(payload.name || payload.title || "").replace(/\.canvas$/i, "").trim();
+    if (!name) return;
+    const dir = String(payload.dir || "").replace(/^\/+|\/+$/g, "");
+    const canvasPath = dir ? `${dir}/${name}.canvas` : `${name}.canvas`;
+    if (modeRef.current !== "live") {
+      onNavigate("canvas");
+      openStandaloneCanvas(canvasPath, payload.title || name);
+      notify(`独立预览：已按这张卡起一张「${payload.title || name}」画布（不写盘）`);
+      return;
+    }
+    await createCanvas(name, payload);
+    onNavigate("canvas");
+  }
+
+  async function openFiles() {    setShowFiles((open) => !open);
     if (modeRef.current !== "live") return;
     try {
       const result = await bridge.listCanvases();
@@ -1509,10 +1549,10 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     notify("自检夹具：前沿分支 / 受阻卡 / 半折抽屉都已挂上（独立预览）");
   }
 
-  // 玄关与书匣只通过这一只接口叫画布干活：加载、独立演示起手、提示。
+  // 玄关与书匣只通过这一只接口叫画布干活：加载、独立演示起手、按标本卡开画布、提示。
   useEffect(() => {
     if (!apiRef) return;
-    apiRef.current = { loadCanvas, openStandaloneCanvas, notify };
+    apiRef.current = { loadCanvas, openStandaloneCanvas, createSpecimenCanvas, notify };
   });
 
   const api = useRef(null);
