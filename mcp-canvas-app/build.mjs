@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * 构建脚本：src/main.js 与 src/styles.css 打包后内联进 src/template.html。
- * 产物 dist/app.html 零外部脚本、零外部样式、零网络请求。
+ * 构建脚本：src/main.js（React + @xyflow/react）与全部 CSS 打包后内联进 src/template.html。
+ * 产物 dist/app.html 零外部脚本、零外部样式、零网络请求，体积严格小于 1 MiB。
  */
 
 import { build, transform } from "esbuild";
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +15,7 @@ const distDir = path.join(dir, "dist");
 const templatePath = path.join(dir, "src", "template.html");
 const cssPath = path.join(dir, "src", "styles.css");
 const entryPath = path.join(dir, "src", "main.js");
+const xyflowCssPath = path.join(dir, "node_modules", "@xyflow", "react", "dist", "style.css");
 
 const LIMIT = 1024 * 1024;
 
@@ -24,6 +26,8 @@ const bundle = await build({
   format: "iife",
   platform: "browser",
   target: ["chrome111", "safari16"],
+  jsx: "automatic",
+  loader: { ".js": "jsx" },
   minify: true,
   legalComments: "none",
   charset: "utf8",
@@ -32,8 +36,16 @@ const bundle = await build({
 });
 
 const js = bundle.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-const cssRaw = await fs.readFile(cssPath, "utf8");
-const css = (await transform(cssRaw, { loader: "css", minify: true, charset: "utf8" })).code;
+
+async function readCss(target) {
+  if (!existsSync(target)) throw new Error(`缺少样式文件：${target}`);
+  const raw = await fs.readFile(target, "utf8");
+  return (await transform(raw, { loader: "css", minify: true, charset: "utf8" })).code;
+}
+
+// 顺序铁律：先 @xyflow/react 官方骨架样式，再本项目设计系统覆盖。
+const cssParts = [await readCss(xyflowCssPath), await readCss(cssPath)];
+const css = cssParts.join("\n");
 
 let html = await fs.readFile(templatePath, "utf8");
 html = html.replace("/*INLINE_STYLES*/", () => css);

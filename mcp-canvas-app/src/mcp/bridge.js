@@ -126,6 +126,14 @@ export function createBridge() {
     async importAsset(payload) {
       return callTool("app_import_asset", payload);
     },
+    /** 只读状态摘要：锚点、待定前沿、受阻数、抽屉、待审提案、剩余预算与告警。 */
+    async canvasState(canvasPath) {
+      return callTool("canvas_state", canvasPath ? { canvasPath } : {});
+    },
+    /** 语义批处理写盘：服务端一次校验、一次写盘、返回 diff 与最新 mtime。 */
+    async applyLayoutOps(payload) {
+      return callTool("apply_layout_ops", payload || {});
+    },
     async listCanvases(folder) {
       return callTool("app_list_canvases", folder ? { folder } : {});
     },

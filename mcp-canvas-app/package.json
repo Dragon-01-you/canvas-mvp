@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "canvas-mvp-mcp-app",
   "version": "1.2.0",
   "description": "Local JSON Canvas MCP server and Antigravity right aux_pane MCP App workbench",
@@ -11,10 +11,12 @@
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@xyflow/react": "^12.3.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "esbuild": "^0.25.12"
   }
 }
-
