@@ -33,8 +33,8 @@ export function TopLeft({ canvasName, anchorQuestion, saveState, onBack, onOpenF
       <button
         type="button"
         className="icon-btn"
-        title="多页主页将在块 04/05 接入"
-        aria-label="返回主页（块 04/05 接入）"
+        title="返回玄关（第 1 页）"
+        aria-label="返回玄关"
         onClick={onBack}
       >
         <BackIcon />

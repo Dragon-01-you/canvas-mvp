@@ -1027,6 +1027,286 @@ registerAppTool(
   },
 );
 
+// —— 第 1 页玄关：工作区主题匣总览、本地技能扫描与建匣 ——
+
+/** 主题匣目录里不放这些：资源库、依赖目录与技能目录本身。 */
+const OVERVIEW_SKIP_DIRS = new Set(["assets", "skills", ".skills", "node_modules"]);
+const SKILL_DIR_NAMES = ["skills", ".skills"];
+
+/** 工作区内的相对路径守卫：越界一律抛错，绝不落到工作区外。 */
+function resolveVaultPath(input) {
+  try {
+    return resolveVaultFile(input);
+  } catch {
+    throw new Error(`主题匣路径越出工作区根目录：${input}`);
+  }
+}
+
+async function readTextSafe(target) {
+  try {
+    return await fs.readFile(target, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/** 知识卡取标题：先认 YAML 头里的 title，再认一级标题，都没有就退回文件名。 */
+function headingOf(markdown) {
+  const raw = String(markdown || "");
+  const headMatch = raw.match(/^---[\s\S]*?\btitle:\s*["']?(.+?)["']?\s*$/m);
+  const hashMatch = raw.match(/^#\s+(.+)$/m);
+  const line = String((hashMatch && hashMatch[1]) || (headMatch && headMatch[1]) || "")
+    .replace(/[#*`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!line) return "";
+  return line.length > 42 ? `${line.slice(0, 42)}…` : line;
+}
+
+/** 技能文件摘要：跳过标题行与 YAML 头，取第一句能读的话。 */
+function summaryOf(raw) {
+  const lines = String(raw || "").split("\n");
+  let inFront = false;
+  for (const line of lines) {
+    const text = line.trim();
+    if (!text) continue;
+    if (text === "---") { inFront = !inFront; continue; }
+    if (inFront) continue;
+    if (text.startsWith("#")) continue;
+    if (/^[-*]\s*$/.test(text)) continue;
+    const clean = text.replace(/^[-*]\s*/, "").replace(/[`*]/g, "").trim();
+    if (!clean) continue;
+    return clean.length > 120 ? `${clean.slice(0, 120)}…` : clean;
+  }
+  return "";
+}
+
+/** 一个目录里（可下探两层）的 .canvas 与 .card.md，按修改时间倒序。 */
+async function collectTopicFiles(dirAbs, depth = 2) {
+  const canvases = [];
+  const cards = [];
+  let entries = [];
+  try {
+    entries = await fs.readdir(dirAbs, { withFileTypes: true });
+  } catch {
+    return { canvases, cards };
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const full = path.join(dirAbs, entry.name);
+    if (entry.isDirectory()) {
+      if (depth <= 0) continue;
+      const nested = await collectTopicFiles(full, depth - 1);
+      canvases.push(...nested.canvases);
+      cards.push(...nested.cards);
+      continue;
+    }
+    const stat = await statSafe(full);
+    const mtimeMs = stat ? stat.mtimeMs : 0;
+    if (/\.canvas$/i.test(entry.name)) {
+      canvases.push({ path: relOf(full), title: entry.name.replace(/\.canvas$/i, ""), mtimeMs });
+    } else if (/\.card\.md$/i.test(entry.name)) {
+      const title = headingOf(await readTextSafe(full)) || entry.name.replace(/\.card\.md$/i, "");
+      cards.push({ path: relOf(full), title, mtimeMs });
+    }
+  }
+  return { canvases, cards };
+}
+
+/** 主题匣汇总：封存（.card.md）与待破（.canvas）两笔账分开放，前端直接读。 */
+function folderEntryOf(folderId, title, canvases, cards) {
+  const items = [
+    ...canvases.map((item) => ({ kind: "canvas", title: item.title, path: item.path, mtimeMs: item.mtimeMs })),
+    ...cards.map((item) => ({ kind: "card", title: item.title, path: item.path, mtimeMs: item.mtimeMs })),
+  ].sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return {
+    folderId,
+    title,
+    sealedCount: cards.length,
+    activeCount: canvases.length,
+    latestCardTitle: items.length ? items[0].title : "",
+    items,
+  };
+}
+
+/** 技能目录扫描：.skill.md 与 .layout.json 都当可复用方法收进来。 */
+async function scanSkillDir(dirAbs, depth = 2) {
+  const out = [];
+  let entries = [];
+  try {
+    entries = await fs.readdir(dirAbs, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const full = path.join(dirAbs, entry.name);
+    if (entry.isDirectory()) {
+      if (depth <= 0) continue;
+      out.push(...(await scanSkillDir(full, depth - 1)));
+      continue;
+    }
+    const isSkill = /\.skill\.md$/i.test(entry.name);
+    const isLayout = /\.layout\.json$/i.test(entry.name);
+    if (!isSkill && !isLayout) continue;
+    const stat = await statSafe(full);
+    const raw = await readTextSafe(full);
+    let summary = "";
+    if (isSkill) {
+      summary = summaryOf(raw);
+    } else {
+      try {
+        const parsed = JSON.parse(raw);
+        const nodes = Array.isArray(parsed && parsed.nodes) ? parsed.nodes.length : 0;
+        summary = nodes ? `布局模板：${nodes} 个节点，点开可照它起一张新画布` : "布局模板：骨架文件";
+      } catch {
+        summary = "布局模板：JSON 暂时读不动，点开看原文";
+      }
+    }
+    out.push({
+      id: relOf(full),
+      name: entry.name.replace(/\.skill\.md$/i, "").replace(/\.layout\.json$/i, ""),
+      kind: isSkill ? "skill" : "layout",
+      path: relOf(full),
+      summary: summary || "（这份文件还没写摘要）",
+      mtimeMs: stat ? stat.mtimeMs : 0,
+    });
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+registerAppTool(
+  server,
+  "app_list_workspace_overview",
+  {
+    title: "总览工作区主题匣",
+    description: [
+      "扫描工作区一级文件夹与根目录画布，归并成主题匣列表：每匣给出封存数（.card.md）、待破数（.canvas）、最近一张卡名与全部条目概要。",
+      "同时扫描工作区 skills/ 或 .skills/ 下的 .skill.md 与 .layout.json，作为「我的方法与技能」的只读清单。",
+      "只读：不写盘、不写日志；目录尚空时返回空数组，由界面自己给示范列表。",
+    ].join(""),
+    inputSchema: {
+      includeSkills: z.boolean().optional().describe("是否一并扫描技能目录，默认 true"),
+    },
+    _meta: APP_ONLY_META,
+    annotations: { readOnlyHint: true },
+  },
+  async (args) => {
+    try {
+      const folders = [];
+
+      // 根目录画布自成一只「未归匣」：不硬塞进任何主题目录。
+      const rootFiles = await collectTopicFiles(VAULT_ROOT, 0);
+      if (rootFiles.canvases.length || rootFiles.cards.length) {
+        folders.push(folderEntryOf("", "根目录", rootFiles.canvases, rootFiles.cards));
+      }
+
+      const entries = await fs.readdir(VAULT_ROOT, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith(".") || OVERVIEW_SKIP_DIRS.has(entry.name)) continue;
+        const dirAbs = path.join(VAULT_ROOT, entry.name);
+        const found = await collectTopicFiles(dirAbs);
+        if (!found.canvases.length && !found.cards.length) continue;
+        folders.push(folderEntryOf(entry.name, entry.name, found.canvases, found.cards));
+      }
+      folders.sort((a, b) => {
+        const at = a.items.length ? a.items[0].mtimeMs : 0;
+        const bt = b.items.length ? b.items[0].mtimeMs : 0;
+        if (bt !== at) return bt - at;
+        return a.title.localeCompare(b.title, "zh");
+      });
+
+      let skills = [];
+      if (!args || args.includeSkills !== false) {
+        for (const name of SKILL_DIR_NAMES) {
+          const dirAbs = path.join(VAULT_ROOT, name);
+          const stat = await statSafe(dirAbs);
+          if (!stat || !stat.isDirectory()) continue;
+          skills = skills.concat(await scanSkillDir(dirAbs));
+        }
+      }
+
+      const sealed = folders.reduce((sum, item) => sum + item.sealedCount, 0);
+      const active = folders.reduce((sum, item) => sum + item.activeCount, 0);
+      return {
+        content: [textBlock(`工作区 ${folders.length} 只主题匣 · 封存 ${sealed} 张 · 待破 ${active} 张 · 技能 ${skills.length} 份`)],
+        structuredContent: { folders, skills, vaultDir: VAULT_ROOT },
+      };
+    } catch (err) {
+      return fail(err.message || String(err));
+    }
+  },
+);
+
+registerAppTool(
+  server,
+  "app_create_folder_topic",
+  {
+    title: "新建主题匣",
+    description: [
+      "按名字在工作区下建一只主题匣目录，并把它初始化成能直接开画的起手包：1 张问题锚点卡的单锚点 <name>.canvas、版本 2 的 .canvas.meta.json 与同目录 .log.md。",
+      "名称带路径分隔符或 .. 一律拒收，落点由工作区路径守卫再校一次；同名主题匣已存在时明确拒绝，不覆盖任何已有内容。",
+    ].join(""),
+    inputSchema: {
+      name: z.string().describe("主题匣名称，只用在同一层目录内，不带任何路径成分"),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => {
+    try {
+      const raw = String((args && args.name) || "").trim();
+      if (!raw) return fail("主题匣名称是空的：先给它起一个自己能认出来的名字");
+      if (raw.includes("..") || /[\\/]/.test(raw)) {
+        return fail(`主题匣名称只能留在同一层，不能带路径分隔符或 ..：${raw}`);
+      }
+      const title = raw.replace(/\s+/g, " ").slice(0, 40);
+      if (!title) return fail("主题匣名称清洗后是空的，换一个能读的名字");
+
+      const dirAbs = resolveVaultPath(title);
+      const canvasTarget = path.join(dirAbs, `${title}.canvas`);
+      // 画布落点再走一次工作区守卫：主题目录里也不能有路径成分逃出去。
+      resolveVaultFile(relOf(canvasTarget));
+
+      const dirStat = await statSafe(dirAbs);
+      if (dirStat && !dirStat.isDirectory()) {
+        return fail(`同名文件已经占着这个名字，建不了主题匣：${title}`);
+      }
+      if (await statSafe(canvasTarget)) {
+        return fail(`同名主题匣已经存在：${title}。直接点开它就行，这次没有覆盖任何内容。`);
+      }
+
+      const seed = buildAnchorSeed(title, []);
+      const written = await writeCanvas(
+        canvasTarget,
+        { nodes: seed.nodes, edges: seed.edges },
+        seed.meta,
+        {
+          action: "新建主题匣",
+          changedNodes: seed.nodes.length,
+          at: new Date().toISOString(),
+          note: "起手 1 张问题锚点卡",
+        },
+      );
+      const canvasPath = relOf(canvasTarget);
+      await appendLog({ kind: "create_folder_topic", canvasPath });
+
+      return {
+        content: [textBlock(`已建主题匣 ${title}：${canvasPath}、.canvas.meta.json（version 2）与 .log.md 三件同步落盘`)],
+        structuredContent: {
+          folderId: title,
+          title,
+          canvasPath,
+          mtimeMs: written.mtimeMs,
+          files: written.files,
+        },
+      };
+    } catch (err) {
+      return fail(err.message || String(err));
+    }
+  },
+);
+
 registerAppTool(
   server,
   "app_open_vault_folder",

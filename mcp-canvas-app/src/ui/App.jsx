@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -34,6 +34,10 @@ import { DetectivePop } from "./DetectivePop.jsx";
 import { DraftDrawer } from "./DraftDrawer.jsx";
 import { CloseoutModal } from "./CloseoutModal.jsx";
 import { PERMISSION_LABEL } from "./labels.js";
+import { copyOf } from "./home-copy.js";
+import { addDemoFolder } from "./home-demo.js";
+import { HomePage } from "./HomePage.jsx";
+import { LibraryPage } from "./LibraryPage.jsx";
 
 const NODE_TYPES = { card: CardNode, media: MediaNode, blueprint: BlueprintNode, frame: FrameNode };
 const EDGE_TYPES = { pill: PillEdge };
@@ -66,12 +70,148 @@ function fileToBase64(file) {
 export function App({ bridge }) {
   return (
     <ReactFlowProvider>
-      <Workbench bridge={bridge} />
+      <Shell bridge={bridge} />
     </ReactFlowProvider>
   );
 }
 
-function Workbench({ bridge }) {
+const LANG_KEY = "cmv-lang";
+
+function readLang() {
+  try {
+    return localStorage.getItem(LANG_KEY) === "en" ? "en" : "zh";
+  } catch {
+    return "zh";
+  }
+}
+
+/**
+ * 落页规则：夹具 / 演示 / 点名画布 / 480px 窄栏都直进第 3 页思考画布，
+ * 其余桌面宽屏先停在玄关，让人从主题匣里挑。
+ */
+function initialPage() {
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.get("page") === "home") return "home";
+    if (params.has("fixture") || params.has("demo") || params.get("page") === "canvas") return "canvas";
+    if (window.innerWidth <= NARROW_MAX) return "canvas";
+  } catch {
+    /* 读不到 URL 就按玄关落页，绝不白屏 */
+  }
+  return "home";
+}
+
+/** 三页外壳：page 是唯一真源，画布常驻、玄关与书匣盖在它上面。 */
+function Shell({ bridge }) {
+  const [page, setPage] = useState(initialPage);
+  const [theme, setTheme] = useState(() => readTheme());
+  const [lang, setLang] = useState(readLang);
+  const [mode, setMode] = useState("boot");
+  const [libraryFolder, setLibraryFolder] = useState(null);
+  const wbRef = useRef(null);
+
+  const copy = copyOf(lang);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LANG_KEY, lang);
+    } catch {
+      /* 存不了只影响下次默认语言，本轮照常切 */
+    }
+  }, [lang]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((current) => (current === "dark" ? "light" : "dark"));
+  }, []);
+
+  const notify = useCallback((message) => {
+    if (wbRef.current && typeof wbRef.current.notify === "function") wbRef.current.notify(message);
+  }, []);
+
+  async function openCanvas(canvasPath, titleText) {
+    setPage("canvas");
+    const api = wbRef.current;
+    if (!api) return;
+    if (mode === "live") {
+      try {
+        await api.loadCanvas(canvasPath);
+      } catch (err) {
+        notify(`打开画布失败：${err && err.message ? err.message : err}`);
+      }
+      return;
+    }
+    api.openStandaloneCanvas(canvasPath, titleText);
+  }
+
+  function openLibrary(folder) {
+    setLibraryFolder(folder);
+    setPage("library");
+  }
+
+  async function createTopic(name) {
+    if (mode === "live") {
+      const created = await bridge.createFolderTopic(name);
+      await openCanvas(created.canvasPath, created.title);
+      return created;
+    }
+    const title = String(name).replace(/\s+/g, " ").trim();
+    const folder = {
+      folderId: title,
+      title,
+      sealedCount: 0,
+      activeCount: 1,
+      latestCardTitle: title,
+      items: [{ kind: "canvas", title, path: `${title}/${title}.canvas`, mtimeMs: Date.now() }],
+    };
+    addDemoFolder(folder);
+    await openCanvas(folder.items[0].path, title);
+    return folder;
+  }
+
+  return (
+    <>
+      <Workbench
+        bridge={bridge}
+        apiRef={wbRef}
+        mode={mode}
+        setMode={setMode}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onNavigate={setPage}
+      />
+      {page === "home" ? (
+        <HomePage
+          bridge={bridge}
+          live={mode === "live"}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          lang={lang}
+          onLang={setLang}
+          onOpenLibrary={openLibrary}
+          onCreateFolder={createTopic}
+        />
+      ) : null}
+      {page === "library" ? (
+        <LibraryPage
+          folder={libraryFolder}
+          copy={copy}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          lang={lang}
+          onLang={setLang}
+          onBack={() => setPage("home")}
+          onOpenCanvas={openCanvas}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavigate }) {
   const flowInstance = useReactFlow();
   const fitRef = useRef(flowInstance);
   fitRef.current = flowInstance;
@@ -82,9 +222,7 @@ function Workbench({ bridge }) {
   const [edges, setEdges] = useState([]);
   const [meta, setMeta] = useState(() => createEmptyMeta());
   const [docInfo, setDocInfo] = useState({ canvasPath: "", mtimeMs: 0 });
-  const [mode, setMode] = useState("boot");
   const [saveState, setSaveState] = useState("synced");
-  const [theme, setTheme] = useState(() => readTheme());
   const [tool, setTool] = useState("select");
   const [zoomPct, setZoomPct] = useState(100);
   const [toast, setToast] = useState("");
@@ -121,10 +259,6 @@ function Workbench({ bridge }) {
   metaRef.current = meta;
   docRef.current = docInfo;
   modeRef.current = mode;
-
-  useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
 
   // 宿主右侧 480px 窄栏：缩放下限与全览留白都跟着屏幕走。
   useEffect(() => {
@@ -243,6 +377,16 @@ function Workbench({ bridge }) {
     docRef.current = { canvasPath, mtimeMs: 0 };
     setDocInfo(docRef.current);
     setConflictPath("");
+  }
+
+  /** 独立预览里从玄关点进来的画布：单锚点起手，纯本地演示态，不写盘。 */
+  function openStandaloneCanvas(canvasPath, titleText) {
+    const path = canvasPath || `${titleText || "演示画布"}.canvas`;
+    const seed = buildAnchorSeed(titleText || baseName(path), []);
+    applyLocal({ nodes: seed.nodes, edges: seed.edges }, seed.meta, path);
+    setMode("standalone");
+    setSaveState("standalone");
+    requestHome();
   }
 
   function requestFit(delay = 90) {
@@ -1141,7 +1285,11 @@ function Workbench({ bridge }) {
   useEffect(() => {
     let cancelled = false;
     bridge.onToolInput = (args) => {
-      if (args && args.canvasPath) notify(`正在打开 ${args.canvasPath}`);
+      // 宿主点名某张画布：直接落到第 3 页，不让人再点一次。
+      if (args && args.canvasPath) {
+        onNavigate("canvas");
+        notify(`正在打开 ${args.canvasPath}`);
+      }
     };
     bridge.onToolResult = (params) => applyToolResult(params);
     bridge.onStatus = (message) => {
@@ -1158,6 +1306,12 @@ function Workbench({ bridge }) {
         const params = new URLSearchParams(location.search);
         if (params.get("fixture") === "all") {
           mountFixture();
+          return;
+        }
+        // 玄关已经先点开一张（或正在打开）时，别用演示锚点把它顶掉。
+        if (docRef.current && docRef.current.canvasPath) {
+          setMode("standalone");
+          setSaveState("standalone");
           return;
         }
         const seed = buildAnchorSeed();
@@ -1355,6 +1509,12 @@ function Workbench({ bridge }) {
     notify("自检夹具：前沿分支 / 受阻卡 / 半折抽屉都已挂上（独立预览）");
   }
 
+  // 玄关与书匣只通过这一只接口叫画布干活：加载、独立演示起手、提示。
+  useEffect(() => {
+    if (!apiRef) return;
+    apiRef.current = { loadCanvas, openStandaloneCanvas, notify };
+  });
+
   const api = useRef(null);
   if (!api.current) {
     api.current = {
@@ -1497,7 +1657,7 @@ function Workbench({ bridge }) {
         canvasName={canvasName}
         anchorQuestion={anchorQuestion}
         saveState={mode === "boot" ? "saving" : saveState}
-        onBack={() => notify("多页主页将在块 04/05 接入：现在先在第 3 页把这轮问题跑通")}
+        onBack={() => onNavigate("home")}
         onOpenFiles={openFiles}
         onSaveNow={() => {
           if (!live) {
@@ -1519,7 +1679,7 @@ function Workbench({ bridge }) {
           notify("已飞到待审提案卡：点「● 印入」才落盘");
         }}
         theme={theme}
-        onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+        onToggleTheme={onToggleTheme}
         onClose={() => setShowCloseout(true)}
       />
 

@@ -137,6 +137,14 @@ export function createBridge() {
     async listCanvases(folder) {
       return callTool("app_list_canvases", folder ? { folder } : {});
     },
+    /** 第 1 页玄关：工作区主题匣总览 + 本地 .skill.md / .layout.json 清单。 */
+    async listWorkspaceOverview() {
+      return callTool("app_list_workspace_overview", {});
+    },
+    /** 第 1 页玄关：建一只主题匣，落单锚点起手画布与同目录三件。 */
+    async createFolderTopic(name) {
+      return callTool("app_create_folder_topic", { name });
+    },
     async openVaultFolder(folder) {
       return callTool("app_open_vault_folder", folder ? { folder } : {});
     },

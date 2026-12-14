@@ -110,6 +110,7 @@ async function main() {
     for (const name of [
       "app_load_canvas", "app_save_canvas", "app_read_vault_asset", "app_reload_latest_canvas",
       "app_import_asset", "app_list_canvases", "app_open_vault_folder", "app_save_knowledge_card",
+      "app_list_workspace_overview", "app_create_folder_topic",
     ]) {
       const tool = tools.find((t) => t.name === name);
       assert.ok(tool, `缺少 ${name}`);
@@ -119,7 +120,7 @@ async function main() {
     for (const key of ["title", "whatSolved", "howTo", "boundary"]) {
       assert.ok(cardTool.inputSchema.properties[key], `知识卡工具缺少入参 ${key}`);
     }
-    ok("open_canvas 挂上 aux_pane；app_* 八个工具均为应用专用（含手写收口知识卡）");
+    ok("open_canvas 挂上 aux_pane；app_* 十个工具均为应用专用（含玄关总览与建匣）");
 
     console.log("3) 打开默认画布与铺开六分区母版");
     const opened = await client.callTool({ name: "open_canvas", arguments: {} });
@@ -944,6 +945,128 @@ async function main() {
     assert.ok(cardLog.includes("本人手写收口"), "成长日志没有收口记录");
     assert.ok(cardLog.includes("01-三件套.card.md"), "成长日志没写知识卡路径");
     ok("三栏空白被原地拦下；三栏手写齐后同目录落 .card.md、回写 verifiedAt 与日志");
+
+    console.log("21) 玄关主题匣总览与建匣（含本地技能扫描与越界拒绝）");
+    const topicId = "布局排查";
+    const topicDirAbs = path.join(root, topicId);
+    await fs.mkdir(topicDirAbs, { recursive: true });
+    await fs.writeFile(path.join(topicDirAbs, "盒模型.canvas"), `${JSON.stringify(seedCanvas(), null, 2)}\n`, "utf8");
+    await fs.writeFile(
+      path.join(topicDirAbs, "盒模型.card.md"),
+      "# 盒模型：为什么撑不满\n\n- 解决什么：卡片高度跟着内容走\n- 怎么做：外层给 min-height\n- 适用边界：只算 flex 单轴\n",
+      "utf8",
+    );
+    const skillsAbs = path.join(root, "skills");
+    await fs.mkdir(skillsAbs, { recursive: true });
+    await fs.writeFile(
+      path.join(skillsAbs, "提问先行.skill.md"),
+      "# 提问先行\n\n先只放一张问题锚点卡，写清谁卡住、卡在什么现象。\n",
+      "utf8",
+    );
+
+    const overviewRes = await client.callTool({ name: "app_list_workspace_overview", arguments: {} });
+    assert.equal(overviewRes.isError, undefined, `总览失败：${JSON.stringify(overviewRes)}`);
+    const overview = overviewRes.structuredContent;
+    assert.equal(overview.vaultDir, path.resolve(root), "总览回的不是这只工作区");
+    assert.ok(Array.isArray(overview.folders), "folders 不是数组");
+    assert.ok(Array.isArray(overview.skills), "skills 不是数组");
+
+    const topicBox = overview.folders.find((item) => item.folderId === topicId);
+    assert.ok(topicBox, "总览里没找到新建的主题文件夹");
+    assert.equal(topicBox.title, topicId, "主题匣标题不对");
+    assert.equal(topicBox.sealedCount, 1, "封存（.card.md）计数不对");
+    assert.equal(topicBox.activeCount, 1, "待破（.canvas）计数不对");
+    assert.ok(String(topicBox.latestCardTitle || "").length > 0, "最近一张卡名是空的");
+    assert.ok(
+      topicBox.items.some((item) => item.kind === "canvas" && item.path === `${topicId}/盒模型.canvas`),
+      "条目里没有那张画布",
+    );
+    assert.ok(
+      topicBox.items.some((item) => item.kind === "card" && item.path === `${topicId}/盒模型.card.md`),
+      "条目里没有那张知识卡",
+    );
+    assert.ok(
+      overview.folders.some((item) => item.folderId === ""),
+      "根目录画布没有单独归成一只匣",
+    );
+    assert.equal(
+      overview.folders.some((item) => item.folderId === "assets"),
+      false,
+      "assets 资源目录被当成了主题匣",
+    );
+
+    const demoSkill = overview.skills.find((item) => item.path === "skills/提问先行.skill.md");
+    assert.ok(demoSkill, "技能清单没扫到 .skill.md");
+    assert.equal(demoSkill.kind, "skill", "技能类型标错");
+    assert.equal(demoSkill.name, "提问先行", "技能名没去掉后缀");
+    assert.ok(String(demoSkill.summary).includes("问题锚点"), "技能摘要没取到正文第一句");
+    assert.ok(
+      overview.skills.every((item) => item.kind === "skill" || item.kind === "layout"),
+      "技能清单混进了别的文件类型",
+    );
+    ok(`总览归并 ${overview.folders.length} 只匣、${overview.skills.length} 份技能，封存/待破计数对齐`);
+
+    const createdTopic = await client.callTool({
+      name: "app_create_folder_topic",
+      arguments: { name: "树形分支" },
+    });
+    assert.equal(createdTopic.isError, undefined, `建匣失败：${JSON.stringify(createdTopic)}`);
+    const createdBox = createdTopic.structuredContent;
+    assert.equal(createdBox.folderId, "树形分支", "返回的 folderId 不对");
+    assert.equal(createdBox.title, "树形分支", "返回的标题不对");
+    assert.equal(createdBox.canvasPath, "树形分支/树形分支.canvas", "起手画布没落在主题目录里");
+    assert.equal(typeof createdBox.mtimeMs, "number", "没回传 mtimeMs");
+
+    const newTopicCanvasAbs = path.join(root, "树形分支", "树形分支.canvas");
+    const newTopicCanvas = await readJson(newTopicCanvasAbs);
+    assert.equal(newTopicCanvas.nodes.length, 1, "起手画布不止 1 张卡");
+    assert.equal(newTopicCanvas.nodes[0].type, "text", "起手卡不是文字卡");
+    assert.equal(newTopicCanvas.nodes[0].x % 8, 0, "起手卡坐标没落在 8px 栅格");
+    hasOnlyOfficialKeys(newTopicCanvas);
+    const newTopicMeta = await readJson(`${newTopicCanvasAbs}.meta.json`);
+    assert.equal(newTopicMeta.version, 2, "起手元数据不是 version 2");
+    assert.equal(newTopicMeta.nodesMeta[newTopicCanvas.nodes[0].id].role, "anchor", "起手卡没标成问题锚点");
+    const newTopicLog = await fs.readFile(path.join(root, "树形分支", "树形分支.log.md"), "utf8");
+    assert.ok(newTopicLog.startsWith("# 成长记录｜树形分支"), "成长日志标题不对");
+    assert.ok(newTopicLog.includes("新建主题匣"), "成长日志没记建匣动作");
+
+    const afterCreate = await client.callTool({ name: "app_list_workspace_overview", arguments: {} });
+    assert.ok(
+      afterCreate.structuredContent.folders.some((item) => item.folderId === "树形分支"),
+      "刚建的匣没出现在下一次总览里",
+    );
+    ok("建匣落地单锚点画布 + version 2 元数据 + 同目录 .log.md，且立刻能被总览读到");
+
+    const escapeTopic = await client.callTool({
+      name: "app_create_folder_topic",
+      arguments: { name: "../越界匣" },
+    });
+    assert.equal(escapeTopic.isError, true, "带 ../ 的名字竟然过了");
+    assert.ok(String(escapeTopic.content[0].text).includes("路径"), "越界提示没说清是路径问题");
+    assert.equal(
+      await fs.stat(path.join(path.dirname(root), "越界匣")).then(() => true).catch(() => false),
+      false,
+      "越界建目录落到了工作区外",
+    );
+    assert.equal(
+      await fs.stat(path.join(root, "越界匣")).then(() => true).catch(() => false),
+      false,
+      "越界名字在工作区里也建了目录",
+    );
+
+    const emptyTopic = await client.callTool({
+      name: "app_create_folder_topic",
+      arguments: { name: "   " },
+    });
+    assert.equal(emptyTopic.isError, true, "空名字竟然过了");
+
+    const dupeTopic = await client.callTool({
+      name: "app_create_folder_topic",
+      arguments: { name: "树形分支" },
+    });
+    assert.equal(dupeTopic.isError, true, "同名主题匣竟然被重建了");
+    assert.ok(String(dupeTopic.content[0].text).includes("已经存在"), "同名拒绝的提示不明确");
+    ok("..／空白／同名三种建匣请求全被拒收，且没有多出任何目录");
 
     console.log(`\n全部 ${passed} 组断言通过`);  } finally {
     await client.close().catch(() => {});
