@@ -104,7 +104,12 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
   const role = data.role || "card";
   const title = titleOf(data.text) || "空白卡";
   const body = bodyLinesOf(data.text);
-  const flag = FLAG_OF[role] || (data.frontierStatus === "frontier" ? "待定" : "");
+  const frontier = data.frontierStatus === "frontier";
+  const blocked = data.frontierStatus === "blocked";
+  const decided = data.frontierStatus === "locked" || data.frontierStatus === "decided";
+  const flag = frontier || blocked || decided ? "" : FLAG_OF[role] || "";
+  const depTitles = Array.isArray(data.dependsOnTitles) ? data.dependsOnTitles : [];
+  const depCount = Array.isArray(data.dependsOn) ? data.dependsOn.length : 0;
 
   return (
     <div className="card-shell">
@@ -135,9 +140,11 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
               ? (draft.split("\n").find((line) => line.trim()) || "空白卡").replace(/^#+\s*/, "")
               : title}
           </div>
-          {flag && !data.recommended ? <span className="card-flag quiet">{flag}</span> : null}
-          {data.recommended ? <span className="card-flag">推荐</span> : null}
-          <button            type="button"
+          {flag ? <span className="card-flag quiet">{flag}</span> : null}
+          {blocked ? <span className="card-flag quiet">等前置拍板</span> : null}
+          {decided ? <span className="card-flag quiet">已拍板</span> : null}
+          <button
+            type="button"
             className="card-lock nodrag"
             data-locked={data.locked ? "true" : undefined}
             title={data.locked ? "已锁定：AI 物理改不了，点一下解锁" : "点一下锁定：AI 物理改不了"}
@@ -150,6 +157,14 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
             <LockIcon locked={data.locked} />
           </button>
         </div>
+
+        {blocked ? (
+          <p className="card-dep">
+            {depTitles.length
+              ? `等这几张先拍板：${depTitles.map((title) => `「${title}」`).join("、")}`
+              : `等 ${depCount || 1} 张前置卡先拍板`}
+          </p>
+        ) : null}
 
         {editing ? (
           <textarea
@@ -171,8 +186,70 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
           </div>
         )}
 
-        {data.stale ? <span className="card-tag">上游变过</span> : null}
-        {selected && !data.stale ? <span className="card-tag">选中</span> : null}
+        {data.stale ? (
+          <button
+            type="button"
+            className="stale-chip nodrag"
+            title="上游这张卡改过：看一眼再确认，角标才会消"
+            onClick={(event) => {
+              event.stopPropagation();
+              api.confirmStale(id);
+            }}
+          >
+            上游有新改动 · 点击确认
+          </button>
+        ) : null}
+
+        {frontier ? (
+          <div className="frontier-bar nodrag">
+            <div className="frontier-line">
+              <span className={`frontier-state${data.recommended ? " is-rec" : ""}`}>
+                {data.recommended ? "推荐方向" : "待拍板"}
+              </span>
+              {data.cost ? <span className="frontier-cost">代价：{data.cost}</span> : null}
+            </div>
+            <div className="frontier-acts">
+              <button
+                type="button"
+                className={`text-btn${data.recommended ? " primary" : ""}`}
+                title="拍板后这张卡加锁，前置已满足的受阻卡自动升为待定"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  api.decideFrontier(id);
+                }}
+              >
+                {data.recommended ? "就按推荐" : "选这条"}
+              </button>
+              <button
+                type="button"
+                className="text-btn"
+                title="先不按这条走：否掉并半折收进左下抽屉，id 一个不删"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  api.rejectBranch(id);
+                }}
+              >
+                换一个 / 暂否折起
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {selected && !editing ? (
+          <div className="card-acts nodrag">
+            <button
+              type="button"
+              className="card-act"
+              title="只把这条卡与它的上游链路带进 AI 上下文"
+              onClick={(event) => {
+                event.stopPropagation();
+                api.startSpotlight(id);
+              }}
+            >
+              只带上游问 AI
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <ProposalOverlay proposal={data.proposal} text={data.text} />

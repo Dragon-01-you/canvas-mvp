@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { computeAncestorSpotlight } from "../src/ui/canvas-model.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, "..", "server.mjs");
@@ -108,13 +109,17 @@ async function main() {
     assert.equal(pane.entrypoints[0].hideFloatingComposer, true);
     for (const name of [
       "app_load_canvas", "app_save_canvas", "app_read_vault_asset", "app_reload_latest_canvas",
-      "app_import_asset", "app_list_canvases", "app_open_vault_folder",
+      "app_import_asset", "app_list_canvases", "app_open_vault_folder", "app_save_knowledge_card",
     ]) {
       const tool = tools.find((t) => t.name === name);
       assert.ok(tool, `缺少 ${name}`);
       assert.deepEqual(tool._meta.ui.visibility, ["app"], `${name} 未标记为仅应用可见`);
     }
-    ok("open_canvas 挂上 aux_pane；app_* 七个工具均为应用专用");
+    const cardTool = tools.find((t) => t.name === "app_save_knowledge_card");
+    for (const key of ["title", "whatSolved", "howTo", "boundary"]) {
+      assert.ok(cardTool.inputSchema.properties[key], `知识卡工具缺少入参 ${key}`);
+    }
+    ok("open_canvas 挂上 aux_pane；app_* 八个工具均为应用专用（含手写收口知识卡）");
 
     console.log("3) 打开默认画布与铺开六分区母版");
     const opened = await client.callTool({ name: "open_canvas", arguments: {} });
@@ -862,6 +867,84 @@ async function main() {
     ok("机器人不能自放开权限；step_intercept 只拦不炸并留账；allow 放行；dryRun 只算不写");
 
     assert.ok((await fs.stat(assetDir)).isDirectory(), "assets 目录没有建出来");
+
+    console.log("20) 祖先聚光灯纯函数与本人手写收口知识卡");
+    const spotNodes = [
+      { id: "a", type: "text", text: "### 锚点：今晚只跑一条路" },
+      { id: "b", type: "text", text: "### 主线：先做最小可用版" },
+      { id: "c", type: "text", text: "### 上游：端到端要能存能读" },
+      { id: "d", type: "text", text: "### 旁路：附录先不动" },
+      { id: "e", type: "text", text: "### 当前：卡在写盘冲突" },
+    ];
+    const spotEdges = [
+      { id: "s1", fromNode: "a", toNode: "b" },
+      { id: "s2", fromNode: "b", toNode: "c" },
+      { id: "s3", fromNode: "b", toNode: "d" },
+      { id: "s4", fromNode: "c", toNode: "e" },
+    ];
+    const spot = computeAncestorSpotlight("e", spotNodes, spotEdges, { nodesMeta: { a: { role: "anchor" } } });
+    assert.deepEqual([...spot.nodeIds].sort(), ["a", "b", "c", "e"], "聚光灯子图节点不对");
+    assert.equal(spot.nodeIds.has("d"), false, "旁路分支混进了聚光灯");
+    assert.deepEqual([...spot.edgeIds].sort(), ["s1", "s2", "s4"], "沿途连线没收全");
+    assert.deepEqual(
+      spot.chainTitles,
+      ["锚点：今晚只跑一条路", "主线：先做最小可用版", "上游：端到端要能存能读", "当前：卡在写盘冲突"],
+      "链路标题没有按上游→当前排序",
+    );
+    assert.equal(spot.steps, 3, "上游步数不对");
+    const anchorOnly = computeAncestorSpotlight("a", spotNodes, spotEdges, { nodesMeta: { a: { role: "anchor" } } });
+    assert.deepEqual([...anchorOnly.nodeIds], ["a"], "目标卡自己没被保留");
+    ok(`聚光灯收到 ${spot.nodeIds.size} 张（含锚点）与 ${spot.edgeIds.size} 条链路边，旁路排除`);
+
+    const blankCard = await client.callTool({
+      name: "app_save_knowledge_card",
+      arguments: {
+        canvasPath: orchRel,
+        title: "收口：画布能存能读",
+        whatSolved: "   ",
+        howTo: "先跑最小路径，再补附录",
+        boundary: "只算本地单机",
+      },
+    });
+    assert.equal(blankCard.isError, true, "「解决什么」空白竟然过审了");
+    assert.ok(String(blankCard.content[0].text).includes("解决什么"), "空白拦截提示没说清是哪一栏");
+    assert.equal(
+      await fs.stat(path.join(root, "编排", "01-三件套.card.md")).then(() => true).catch(() => false),
+      false,
+      "拦截后仍写出了知识卡文件",
+    );
+
+    const savedCard = await client.callTool({
+      name: "app_save_knowledge_card",
+      arguments: {
+        canvasPath: orchRel,
+        title: "收口：画布能存能读",
+        whatSolved: "一人小工作室里，画布改完不敢关，怕丢。",
+        howTo: "先写锚点卡，再跑一条端到端最小路径，最后对着磁盘三件套核对。",
+        boundary: "只覆盖本地单机单人；多人同时改会走冲突副本。",
+      },
+    });
+    assert.equal(savedCard.isError, undefined, `知识卡落盘失败：${JSON.stringify(savedCard)}`);
+    assert.equal(savedCard.structuredContent.cardPath, "编排/01-三件套.card.md", "知识卡没落在画布同目录");
+    assert.equal(savedCard.structuredContent.canvasPath, orchRel);
+
+    const cardMd = await fs.readFile(path.join(root, "编排", "01-三件套.card.md"), "utf8");
+    assert.ok(cardMd.startsWith("---\n"), "知识卡缺少 YAML 头");
+    assert.ok(cardMd.includes("author: \"human\""), "知识卡没标记本人手写");
+    for (const heading of ["## 解决什么", "## 怎么做", "## 适用边界"]) {
+      assert.ok(cardMd.includes(heading), `知识卡缺少章节 ${heading}`);
+    }
+    assert.ok(cardMd.includes("先写锚点卡"), "「怎么做」正文没写进去");
+
+    const cardMeta = await readJson(orchMetaAbs);
+    assert.equal(cardMeta.verifiedAt, savedCard.structuredContent.verifiedAt, "元数据没回写 verifiedAt");
+    assert.equal(cardMeta.knowledgeCardPath, "编排/01-三件套.card.md", "元数据没回写知识卡路径");
+    assert.equal(cardMeta.version, 2, "回写元数据时把版本弄丢了");
+    const cardLog = await fs.readFile(orchLogAbs, "utf8");
+    assert.ok(cardLog.includes("本人手写收口"), "成长日志没有收口记录");
+    assert.ok(cardLog.includes("01-三件套.card.md"), "成长日志没写知识卡路径");
+    ok("三栏空白被原地拦下；三栏手写齐后同目录落 .card.md、回写 verifiedAt 与日志");
+
     console.log(`\n全部 ${passed} 组断言通过`);  } finally {
     await client.close().catch(() => {});
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});

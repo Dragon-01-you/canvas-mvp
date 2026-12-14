@@ -34,6 +34,7 @@ import {
   createGroupNode,
   createEdge,
   nodesInGroup,
+  buildKnowledgeCardMarkdown,
   SIDES,
   PERMISSION_MODES,
   FRONTIER_STATUSES,
@@ -340,6 +341,7 @@ function nodeMetaPatchOf(raw) {
   if (typeof raw.frontierId === "string" && raw.frontierId) out.frontierId = raw.frontierId;
   if (Array.isArray(raw.dependsOn)) out.dependsOn = raw.dependsOn.filter((id) => typeof id === "string" && id);
   if (typeof raw.recommended === "boolean") out.recommended = raw.recommended;
+  if (typeof raw.cost === "string" && raw.cost.trim()) out.cost = raw.cost.replace(/\s+/g, " ").trim().slice(0, 120);
   if (typeof raw.foldedGroupId === "string") out.foldedGroupId = raw.foldedGroupId;
   if (ARCHIVE_TIERS.includes(raw.archiveTier)) out.archiveTier = raw.archiveTier;
   if (raw.origin && typeof raw.origin === "object") {
@@ -1095,6 +1097,85 @@ registerAppTool(
   },
 );
 
+// —— 手写收口：知识卡与画布同目录配对，一拷就全带走 ——
+
+/** 知识卡落点：与 .canvas 同目录同源的 <stem>.card.md。 */
+function knowledgeCardPathOf(target) {
+  return `${target.replace(/\.canvas$/i, "")}.card.md`;
+}
+
+registerAppTool(
+  server,
+  "app_save_knowledge_card",
+  {
+    title: "手写收口成知识卡",
+    description: [
+      "把本人手写的「解决什么 / 怎么做 / 适用边界」写进与画布同目录配对的 <stem>.card.md。",
+      "三栏任意一栏为空或只有空白就直接拒收，不接受空白过关，也不提供任何代写通道。",
+      "同时回写 <name>.canvas.meta.json 的 verifiedAt 与 knowledgeCardPath，并在 <name>.log.md 追加一条只读收口记录。",
+    ].join(""),
+    inputSchema: {
+      canvasPath: z.string().optional().describe("画布路径，省略则用默认画布；知识卡落在它同目录"),
+      title: z.string().describe("知识卡标题，本人改写后的题目"),
+      whatSolved: z.string().describe("解决什么：这轮到底解决了谁的什么问题"),
+      howTo: z.string().describe("怎么做：本人真实走过的步骤"),
+      boundary: z.string().describe("适用边界：什么情况下这套不管用"),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => {
+    try {
+      const target = resolveCanvasPath(args && args.canvasPath);
+      const title = String((args && args.title) || "").replace(/\s+/g, " ").trim();
+      const whatSolved = String((args && args.whatSolved) || "").trim();
+      const howTo = String((args && args.howTo) || "").trim();
+      const boundary = String((args && args.boundary) || "").trim();
+      if (!title) return fail("「知识卡标题」是空的：先给这张卡起一个自己能认出来的名字");
+      if (!whatSolved) return fail("「解决什么」是空的：这一栏必须本人手写，不能空白过关");
+      if (!howTo) return fail("「怎么做」是空的：这一栏必须本人手写，不能空白过关");
+      if (!boundary) return fail("「适用边界」是空的：这一栏必须本人手写，不能空白过关");
+
+      const cardTarget = knowledgeCardPathOf(target);
+      // 再走一次工作区越界检查：落点必须在 vault 内，绝不写到外面去。
+      resolveVaultFile(relOf(cardTarget));
+      const canvasPath = relOf(target);
+      const archivedAt = new Date().toISOString();
+      const markdown = buildKnowledgeCardMarkdown({
+        title,
+        sourceCanvas: canvasPath,
+        archivedAt,
+        whatSolved,
+        howTo,
+        boundary,
+      });
+      await writeFileAtomic(cardTarget, markdown);
+      const cardPath = relOf(cardTarget);
+
+      const data = await readCanvas(target);
+      const cleanMeta = reconcileMeta(data.canvas, {
+        ...data.meta,
+        verifiedAt: archivedAt,
+        knowledgeCardPath: cardPath,
+      });
+      await writeFileAtomic(`${target}.meta.json`, `${JSON.stringify(cleanMeta, null, 2)}\n`);
+      await appendGrowthLog(target, {
+        action: "本人手写收口",
+        changedNodes: 0,
+        at: archivedAt,
+        note: `知识卡 ${cardPath}`,
+      });
+      await appendLog({ kind: "knowledge_card", canvasPath, cardPath });
+
+      return {
+        content: [textBlock(`已写入知识卡 ${cardPath}：三栏均为本人手写，未经任何代写。`)],
+        structuredContent: { cardPath, verifiedAt: archivedAt, canvasPath },
+      };
+    } catch (err) {
+      return fail(err.message || String(err));
+    }
+  },
+);
+
 // —— 编排层新接口：只读状态摘要 + 原子批处理 ——
 
 /** 拼出 canvas_state 的返回体：只读，不写盘、不写日志。 */
@@ -1308,6 +1389,7 @@ function applyOps(canvas, meta, ops, actor) {
           entry.dependsOn = op.dependsOn.filter((id) => typeof id === "string" && id);
         }
         if (typeof op.recommended === "boolean") entry.recommended = op.recommended;
+        if (typeof op.cost === "string" && op.cost.trim()) entry.cost = op.cost.replace(/\s+/g, " ").trim().slice(0, 120);
         if (typeof op.locked === "boolean") entry.locked = op.locked;
         meta.nodesMeta[node.id] = entry;
         diff.addedNodes.push(node.id);

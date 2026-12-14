@@ -124,6 +124,8 @@ html, body {
 .react-flow__attribution { display: none; }
 .react-flow__pane { cursor: default; }
 .react-flow__node { font-family: var(--font-ui); }
+/* 聚光灯：主链之外的卡退到 25%，仍可点可选，只是视觉退后。 */
+.react-flow__node.spot-dim { opacity: 0.25; transition: opacity 260ms var(--ease-out); }
 .react-flow__node.selected .card-node { box-shadow: var(--shadow-card), 0 0 0 1.5px var(--ink-2); }
 .react-flow__handle {
   width: 7px;
@@ -391,7 +393,13 @@ html, body {
 .card-node.is-spine::before { background: var(--vermilion); }
 .card-node.is-decision::before { background: var(--orange); opacity: 0.55; }
 .card-node[data-frontier="locked"] { opacity: 0.82; }
-.card-node[data-frontier="blocked"] { opacity: 0.55; }
+/* 受阻卡：虚框 + 半透，一眼看出「还没轮到你拍板」，但字仍读得清。 */
+.card-node[data-frontier="blocked"] {
+  opacity: 0.72;
+  border-style: dashed;
+  border-color: var(--rule);
+  box-shadow: none;
+}
 .card-node[data-frontier="rejected"] { opacity: 0.48; }
 .card-node[data-stale="true"] { box-shadow: var(--shadow-card), 0 0 0 1px rgba(232, 84, 15, 0.55); }
 
@@ -462,6 +470,82 @@ html, body {
   white-space: nowrap;
 }
 .card-flag.quiet { background: var(--paper-muted); color: var(--ink-2); }
+
+/* —— 前沿决策条：状态标 + 一句代价 + 两个动作，压到卡片底部 —— */
+.frontier-bar {
+  flex: none;
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.frontier-line { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.frontier-state {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 1px;
+  background: var(--paper-muted);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+/* 橙只做动态信号：推荐标用橙底，字必须压回 #0B0B0A。 */
+.frontier-state.is-rec { background: var(--orange); color: var(--on-orange); font-weight: 600; }
+.frontier-cost {
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frontier-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.frontier-acts .text-btn { padding: 3px 8px; font-size: 10px; }
+
+/* 受阻卡的前置说明：一行小字，不抢标题。 */
+.card-dep {
+  margin: -2px 0 0;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* 上游变脏角标：橙框细边，字用墨色，点一下才消。 */
+.stale-chip {
+  flex: none;
+  align-self: flex-start;
+  padding: 2px 6px;
+  border: 1px solid var(--orange);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.stale-chip:hover { background: rgba(232, 84, 15, 0.08); }
+
+/* 选中卡片上的轻量动作条：只在选中时出现，不常驻占地。 */
+.card-acts { flex: none; display: flex; gap: 6px; }
+.card-act {
+  padding: 2px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.card-act:hover { color: var(--ink); border-color: var(--ink-3); }
 
 /* 锁定后左上角现锁标：给标题让出位置，一眼看到这张卡 AI 碰不得 */
 .card-node.is-locked { padding-left: 26px; }
@@ -792,7 +876,7 @@ html, body {
 .question-item:hover { color: var(--ink); border-color: var(--hairline); }
 .empty-note { font-size: 10.5px; color: var(--ink-3); line-height: 1.6; }
 
-/* —— 左下过程草稿抽屉（半折不删） —— */
+/* —— 左下过程草稿抽屉（半折不删，常驻入口） —— */
 .drawer-tab {
   position: fixed;
   left: 12px;
@@ -812,25 +896,140 @@ html, body {
   box-shadow: var(--shadow-float);
 }
 .drawer-tab:hover { color: var(--ink); }
-.drawer-panel { left: 12px; bottom: 56px; width: 250px; max-height: 40vh; overflow: auto; }
+/* 抽屉为空也留一个低对比入口：不吵，但一直在。 */
+.drawer-tab[data-empty="true"] { color: var(--ink-3); border-style: dashed; box-shadow: none; background: transparent; }
+.drawer-count { font-family: var(--font-mono); color: var(--ink-3); }
+.drawer-panel { left: 12px; bottom: 56px; width: 288px; max-height: 46vh; overflow: auto; }
+.drawer-search { width: 100%; margin-bottom: 7px; }
+.drawer-empty { margin: 2px 0 4px; font-size: 10.5px; line-height: 1.6; color: var(--ink-3); }
 .drawer-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  width: 100%;
-  padding: 5px 6px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.drawer-item:last-child { border-bottom: none; }
+.drawer-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 4px;
   border: none;
   border-radius: 2px;
   background: transparent;
-  color: var(--ink-2);
-  font-size: 11px;
   text-align: left;
   cursor: pointer;
 }
-.drawer-item:hover { background: var(--hairline-soft); color: var(--ink); }
-.drawer-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-item small { font-family: var(--font-mono); font-size: 9px; color: var(--ink-3); flex: none; }
+.drawer-meta:hover { background: var(--hairline-soft); }
+.drawer-title {
+  font-size: 11px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer-meta:hover .drawer-title { color: var(--ink); }
+.drawer-meta small {
+  font-size: 9.5px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer-unfold { flex: none; padding: 3px 7px; font-size: 9.5px; }
+
+/* —— 前沿堆积一句微提示：不遮卡片，不弹窗 —— */
+.frontier-hint {
+  position: fixed;
+  right: 12px;
+  top: 58px;
+  z-index: 18;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 5px 9px;
+  border: 1px solid var(--hairline);
+  border-left: 2px solid var(--orange);
+  border-radius: 2px;
+  background: var(--overlay);
+  color: var(--ink-3);
+  font-size: 10px;
+  line-height: 1.5;
+  box-shadow: var(--shadow-float);
+}
+
+/* —— 聚光灯浮条：一条，居中，可一指退出 —— */
+.spotlight-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 68px;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: var(--overlay);
+  box-shadow: var(--shadow-float);
+}
+.spotlight-text { font-size: 10.5px; color: var(--ink-2); letter-spacing: 0.02em; }
+.spotlight-acts { display: flex; gap: 6px; flex: none; }
+.spotlight-acts .text-btn { font-size: 10px; padding: 3px 8px; }
+
+/* —— 收口弹窗：纸面、细线、零代写入口 —— */
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(11, 11, 10, 0.34);
+}
+.modal {
+  position: static;
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 14px 16px 12px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+}
+.modal-lead { margin: 0 0 10px; font-size: 10.5px; line-height: 1.6; color: var(--ink-3); }
+.field { display: block; margin-bottom: 10px; }
+.field-label { display: block; margin-bottom: 4px; font-size: 11px; color: var(--ink); letter-spacing: 0.02em; }
+.field-label em {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.modal-input,
+.modal-area {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.6;
+  outline: none;
+}
+.modal-area { resize: vertical; min-height: 64px; }
+.modal-input:focus, .modal-area:focus { border-color: var(--ink-3); }
+.modal-input::placeholder, .modal-area::placeholder { color: var(--ink-3); }
+.field[data-error="true"] .modal-input,
+.field[data-error="true"] .modal-area { border-color: var(--danger); }
+.field-err { display: block; margin-top: 3px; font-size: 10px; color: var(--danger); }
+.modal-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* —— 冲突提示条 —— */
 .conflict-bar {
@@ -873,7 +1072,7 @@ html, body {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 66px;
+  bottom: 118px;
   transform: translateX(-50%);
   z-index: 50;
   max-width: min(520px, calc(100vw - 32px));
@@ -888,19 +1087,53 @@ html, body {
   pointer-events: none;
 }
 
-/* —— 480px 宿主窄栏：两枚浮岛上下错行，工具坞不换行、缩放不丢 —— */
-@media (max-width: 560px) {
-  .island { padding: 6px 7px; gap: 6px; }
-  .island-left { left: 8px; max-width: calc(100vw - 16px); }
-  .island-right { right: 8px; top: 64px; }
-  .title-main, .title-sub { max-width: 148px; }
-  .perm-item { padding: 4px 5px 4px 7px; font-size: 10px; }
-  .badge-pending { padding: 3px 6px; font-size: 9.5px; }
-  .dock { bottom: 10px; gap: 1px; padding: 5px 6px; }
-  .dock-btn { width: 25px; height: 25px; }
-  .dock-zoom { min-width: 34px; font-size: 9.5px; }
-  .dock-sep { margin: 0 1px; }
-  .drawer-tab { bottom: 10px; }
-  .drawer-panel { bottom: 48px; width: calc(100vw - 24px); }
-  .detective-pop { right: 8px; left: 8px; width: auto; bottom: 56px; }
+/* —— 480px 宿主窄栏：两枚浮岛上下错行、工具坞不溢出、抽屉上移让位 —— */
+@media (max-width: 540px) {
+  .island { padding: 6px 7px; gap: 5px; }
+  .island-left { left: 8px; right: 8px; max-width: none; }
+  .island-right {
+    right: 8px;
+    left: auto;
+    top: 64px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: calc(100vw - 16px);
+  }
+  .title-block { flex: 1; min-width: 0; }
+  .title-main, .title-sub { max-width: none; }
+  .island-left .divider { display: none; }
+  .perm-switch { gap: 0; }
+  .perm-item { padding: 4px 4px 4px 6px; font-size: 9.5px; }
+  .perm-item::before { left: 0; top: 6px; bottom: 6px; }
+  .badge-pending { padding: 3px 5px; font-size: 9px; }
+  .text-btn { padding: 4px 7px; font-size: 10px; }
+  .island-right .divider { display: none; }
+  /* 工具坞：9 个小件横排，间距压到最小也互不覆盖，居中不溢出 */
+  .dock { bottom: 10px; left: 50%; gap: 0; padding: 4px 5px; max-width: calc(100vw - 16px); }
+  .dock-btn { width: 24px; height: 24px; }
+  .dock-zoom { min-width: 32px; font-size: 9px; padding: 0 2px; }
+  .dock-sep { margin: 0; }
+  .detective-dot { margin: 0 2px; }
+  /* 抽屉入口挪到工具坞上方，避免和居中工具坞抢同一行 */
+  .drawer-tab { left: 8px; bottom: 52px; padding: 4px 8px; font-size: 9.5px; }
+  .drawer-panel { left: 8px; bottom: 88px; width: calc(100vw - 16px); max-height: 52vh; }
+  .spotlight-bar {
+    left: 8px;
+    right: 8px;
+    bottom: 94px;
+    transform: none;
+    max-width: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .spotlight-text { font-size: 9.5px; line-height: 1.5; }
+  .spotlight-acts { justify-content: flex-end; }
+  .frontier-hint { right: 8px; left: 8px; top: 108px; max-width: none; font-size: 9.5px; }
+  .toast { bottom: 168px; max-width: calc(100vw - 16px); font-size: 10px; }
+  .detective-pop { right: 8px; left: 8px; width: auto; bottom: 52px; }
+  .modal { width: calc(100vw - 16px); padding: 12px; }
+  .card-acts .card-act { font-size: 9px; }
 }

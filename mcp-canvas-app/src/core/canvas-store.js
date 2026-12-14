@@ -199,6 +199,9 @@ function nodeMetaEntry(node, raw, idSet) {
     if (deps.length) entry.dependsOn = deps;
   }
   if (typeof raw.recommended === "boolean") entry.recommended = raw.recommended;
+  // 决策代价一句话：跟推荐选项配对出现，卡片上直接给人看要付出什么。
+  const cost = str(raw.cost).replace(/\s+/g, " ").trim();
+  if (cost) entry.cost = cost.length > 120 ? `${cost.slice(0, 120)}…` : cost;
   if (typeof raw.foldedGroupId === "string" && idSet.has(raw.foldedGroupId)) {
     entry.foldedGroupId = raw.foldedGroupId;
   }
@@ -255,7 +258,11 @@ export function reconcileMeta(canvasObj, metaObj) {
 
   const permissionMode = PERMISSION_MODES.includes(src.permissionMode) ? src.permissionMode : "smart_guard";
 
-  return { version: META_VERSION, permissionMode, nodesMeta, edgesMeta, proposals, annotations };
+  const out = { version: META_VERSION, permissionMode, nodesMeta, edgesMeta, proposals, annotations };
+  // 收口痕迹只在真填过时才带出来：空白画布不凭空多两个字段。
+  if (str(src.verifiedAt)) out.verifiedAt = str(src.verifiedAt);
+  if (str(src.knowledgeCardPath)) out.knowledgeCardPath = str(src.knowledgeCardPath);
+  return out;
 }
 
 export function getNode(canvasObj, id) {
@@ -447,4 +454,43 @@ export function parseCanvas(text) {
   if (!text || !String(text).trim()) return { nodes: [], edges: [] };
   const data = JSON.parse(String(text));
   return cleanStandardCanvas(data);
+}
+
+/**
+ * 知识卡 Markdown：三栏内容原样保留，只在外面套 YAML 头与三个手写章节。
+ * JSON 双引号字符串本身就是合法 YAML 标量，标题里有引号或冒号也不用另写转义。
+ */
+export function buildKnowledgeCardMarkdown({
+  title = "",
+  sourceCanvas = "",
+  archivedAt = "",
+  whatSolved = "",
+  howTo = "",
+  boundary = "",
+} = {}) {
+  const head = String(title).replace(/\s+/g, " ").trim();
+  const body = (value) => String(value ?? "").trim();
+  return [
+    "---",
+    `title: ${JSON.stringify(head)}`,
+    `sourceCanvas: ${JSON.stringify(String(sourceCanvas || ""))}`,
+    `archivedAt: ${JSON.stringify(String(archivedAt || ""))}`,
+    "author: \"human\"",
+    "---",
+    "",
+    `# ${head}`,
+    "",
+    "## 解决什么",
+    "",
+    body(whatSolved),
+    "",
+    "## 怎么做",
+    "",
+    body(howTo),
+    "",
+    "## 适用边界",
+    "",
+    body(boundary),
+    "",
+  ].join("\n");
 }

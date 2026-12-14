@@ -140,14 +140,22 @@ export function createBridge() {
     async openVaultFolder(folder) {
       return callTool("app_open_vault_folder", folder ? { folder } : {});
     },
+    /** 手写收口：三栏由本人填写，服务端只负责落盘与回写元数据。 */
+    async saveKnowledgeCard(payload) {
+      return callTool("app_save_knowledge_card", payload || {});
+    },
     async downloadFile(name, text, mimeType = "application/json") {
       const contents = [{
         type: "resource",
         resource: { uri: `file:///${encodeURIComponent(name)}`, mimeType, text },
       }];
       if (bridge.app && typeof bridge.app.downloadFile === "function") {
-        const res = await bridge.app.downloadFile({ contents });
-        return !(res && res.isError);
+        try {
+          const res = await bridge.app.downloadFile({ contents });
+          if (!(res && res.isError)) return true;
+        } catch (err) {
+          // 宿主在但没连上：退回浏览器原生下载，独立预览也能把文件交到手上。
+        }
       }
       const blob = new Blob([text], { type: mimeType });
       const url = URL.createObjectURL(blob);

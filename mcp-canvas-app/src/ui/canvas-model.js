@@ -110,6 +110,11 @@ export function toFlowNodes(canvas, meta) {
   for (const proposal of proposals) {
     if (!byId.has(proposal.targetNodeId)) byId.set(proposal.targetNodeId, proposal);
   }
+  // 前置卡标题表：受阻卡要当场说清「在等哪几张」，不在卡片里再翻一遍画布。
+  const titleById = new Map();
+  for (const node of canvas.nodes || []) {
+    titleById.set(node.id, titleOf(node.text || node.label || node.file || ""));
+  }
 
   const mapped = (canvas.nodes || []).map((node) => {
     const entry = nodesMeta[node.id] || {};
@@ -167,6 +172,13 @@ export function toFlowNodes(canvas, meta) {
         stale: entry.stale === true,
         frontierStatus: entry.frontierStatus || null,
         recommended: entry.recommended === true,
+        cost: String(entry.cost || ""),
+        dependsOn: Array.isArray(entry.dependsOn) ? entry.dependsOn : [],
+        dependsOnTitles: (Array.isArray(entry.dependsOn) ? entry.dependsOn : [])
+          .map((id) => titleById.get(id))
+          .filter(Boolean),
+        foldedGroupId: entry.foldedGroupId || null,
+        verifiedAt: entry.verifiedAt || null,
         proposal,
       },
     };
@@ -199,6 +211,74 @@ export function toFlowEdges(canvas, meta) {
       },
     };
   });
+}
+
+/**
+ * 祖先聚光灯：只保留「问题锚点 + 目标卡 + 它真正的上游链路」。
+ * 纯函数，画布格式（fromNode/toNode）与视图格式（source/target）都吃得下。
+ * 旁路分支不进来：只沿指向当前节点的连线反向一层层往上收。
+ * @returns {{nodeIds: Set<string>, edgeIds: Set<string>, chainTitles: string[], chainIds: string[], steps: number}}
+ */
+export function computeAncestorSpotlight(targetId, nodes, edges, meta) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  const byId = new Map();
+  for (const node of list) {
+    if (node && node.id) byId.set(node.id, node);
+  }
+  const id = String(targetId || "");
+  const nodeIds = new Set();
+  const edgeIds = new Set();
+  if (!id || !byId.has(id)) {
+    return { nodeIds, edgeIds, chainTitles: [], chainIds: [], steps: 0 };
+  }
+
+  const incoming = new Map();
+  for (const edge of Array.isArray(edges) ? edges : []) {
+    if (!edge) continue;
+    const from = String(edge.fromNode ?? edge.source ?? "");
+    const to = String(edge.toNode ?? edge.target ?? "");
+    if (!from || !to) continue;
+    if (!incoming.has(to)) incoming.set(to, []);
+    incoming.get(to).push({ from, edgeId: String(edge.id || "") });
+  }
+
+  const depth = new Map([[id, 0]]);
+  const queue = [id];
+  while (queue.length) {
+    const cur = queue.shift();
+    const step = depth.get(cur);
+    for (const link of incoming.get(cur) || []) {
+      if (!byId.has(link.from)) continue;
+      if (link.edgeId) edgeIds.add(link.edgeId);
+      if (depth.has(link.from)) continue;
+      depth.set(link.from, step + 1);
+      queue.push(link.from);
+    }
+  }
+
+  // 上游最远的那张排最前：拼给 AI 的上下文按「上游 → 当前」读才顺。
+  const ordered = [...depth.keys()].sort((a, b) => depth.get(b) - depth.get(a));
+  const nodesMeta = (meta && meta.nodesMeta) || {};
+  const anchorIds = list
+    .filter((node) => node && node.id && (nodesMeta[node.id] || {}).role === "anchor")
+    .map((node) => node.id);
+
+  const chainIds = [];
+  for (const anchorId of anchorIds) {
+    if (!depth.has(anchorId)) chainIds.push(anchorId);
+  }
+  chainIds.push(...ordered);
+  for (const nodeId of chainIds) nodeIds.add(nodeId);
+
+  const chainTitles = chainIds.map((nodeId) => {
+    const node = byId.get(nodeId);
+    return titleOf(node?.text || node?.label || node?.file || "");
+  }).filter(Boolean);
+
+  let steps = 0;
+  for (const step of depth.values()) steps = Math.max(steps, step);
+
+  return { nodeIds, edgeIds, chainTitles, chainIds, steps };
 }
 
 /** react-flow 节点/连线 → 官方 JSON Canvas（只留官方键，元数据另存）。 */
