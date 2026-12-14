@@ -5,8 +5,15 @@
    ============================================================ */
 
 :root {
-  --font-ui: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  --font-ui: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "SFMono-Regular", Consolas, ui-monospace, monospace;
+  /* 5 阶字阶：display 主问候 / heading 卡头 / body 正文 / ui 控件 / micro 编号标签。
+     全站最小可见字号 11px，任何正文与控件不得低于 10.5px。 */
+  --text-display: clamp(32px, 3vw, 46px);
+  --text-heading: 16px;
+  --text-body: 14px;
+  --text-ui: 12.5px;
+  --text-micro: 11px;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
@@ -30,7 +37,12 @@
   --grain-opacity: 0.32;
   --grain-blend: multiply;
   --sheet: rgba(250, 249, 246, 0.94);
-  --shadow-card: 0 1px 0 rgba(26, 25, 23, 0.04), 0 16px 30px -26px rgba(36, 37, 27, 0.32);
+  --edge-glow: rgba(255, 255, 255, 0.45);
+  --shadow-card:
+    inset 0 1px 0 var(--edge-glow),
+    0 1px 0 rgba(26, 25, 23, 0.04),
+    0 2px 5px -2px rgba(36, 37, 27, 0.1),
+    0 16px 30px -26px rgba(36, 37, 27, 0.32);
   --shadow-float: 0 12px 32px -20px rgba(36, 37, 27, 0.45);
   --diff-add: #2f6b46;
   --diff-del: #8c3f3f;
@@ -45,7 +57,7 @@
   --hairline: rgba(237, 234, 227, 0.12);
   --hairline-soft: rgba(237, 234, 227, 0.08);
   --ink: #edeae3;
-  --ink-2: #b9b3a8;
+  --ink-2: #c4beb3;
   --ink-3: #9a958c;
   --rule: rgba(237, 234, 227, 0.22);
   --vermilion: #c0857f;
@@ -56,7 +68,12 @@
   --grain-opacity: 0.16;
   --grain-blend: soft-light;
   --sheet: rgba(242, 239, 233, 0.08);
-  --shadow-card: 0 1px 0 rgba(0, 0, 0, 0.4), 0 18px 34px -28px rgba(0, 0, 0, 0.8);
+  --edge-glow: rgba(237, 234, 227, 0.07);
+  --shadow-card:
+    inset 0 1px 0 var(--edge-glow),
+    0 1px 0 rgba(0, 0, 0, 0.4),
+    0 2px 6px -2px rgba(0, 0, 0, 0.5),
+    0 18px 34px -28px rgba(0, 0, 0, 0.8);
   --shadow-float: 0 18px 38px -24px rgba(0, 0, 0, 0.9);
   --diff-add: #7fae8b;
   --diff-del: #c0857f;
@@ -73,8 +90,19 @@ html, body {
   background: var(--stage);
   color: var(--ink);
   font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
+
+/* 夜间光学补偿：暗底上字距略增 +0.01em，次级文字提亮，久读不发糊。 */
+:root[data-theme="dark"] body { letter-spacing: 0.01em; }
+:root[data-theme="dark"] .card-title { letter-spacing: 0.005em; }
+:root[data-theme="dark"] .spec-title { letter-spacing: -0.01em; }
+:root[data-theme="dark"] .folder-title,
+:root[data-theme="dark"] .slab-title,
+:root[data-theme="dark"] .lib-title,
+:root[data-theme="dark"] .alert-title,
+:root[data-theme="dark"] .skill-name { letter-spacing: 0.01em; }
 
 #root, .app-root { height: 100%; }
 
@@ -196,7 +224,7 @@ html, body {
 
 .title-block { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .title-main {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--ink);
@@ -206,7 +234,7 @@ html, body {
   max-width: 260px;
 }
 .title-sub {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
@@ -222,7 +250,7 @@ html, body {
   border-radius: 999px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.04em;
   cursor: pointer;
 }
@@ -242,7 +270,7 @@ html, body {
   border-radius: 2px;
   background: transparent;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.02em;
   cursor: pointer;
   white-space: nowrap;
@@ -271,7 +299,7 @@ html, body {
   border-radius: 999px;
   background: transparent;
   color: var(--ink-3);
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.04em;
   cursor: default;
 }
@@ -289,10 +317,10 @@ html, body {
   border-radius: 2px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: var(--text-ui);
   letter-spacing: 0.03em;
   cursor: pointer;
-  transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+  transition: border-color 160ms var(--ease-out), opacity 160ms var(--ease-out);
 }
 .text-btn:hover { color: var(--ink); border-color: var(--ink-3); }
 .text-btn.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
@@ -339,7 +367,7 @@ html, body {
   background: transparent;
   color: var(--ink-2);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 .detective-dot {
@@ -392,22 +420,22 @@ html, body {
 .card-node.is-anchor::before { background: var(--vermilion); }
 .card-node.is-spine::before { background: var(--vermilion); }
 .card-node.is-decision::before { background: var(--orange); opacity: 0.55; }
-.card-node[data-frontier="locked"] { opacity: 0.82; }
-/* 受阻卡：虚框 + 半透，一眼看出「还没轮到你拍板」，但字仍读得清。 */
+.card-node[data-frontier="locked"] { opacity: 0.9; }
+/* 受阻卡：虚框 + 轻退后，一眼看出「还没轮到你拍板」，但字仍读得清。 */
 .card-node[data-frontier="blocked"] {
-  opacity: 0.72;
+  opacity: 0.88;
   border-style: dashed;
   border-color: var(--rule);
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 var(--edge-glow);
 }
-.card-node[data-frontier="rejected"] { opacity: 0.48; }
+.card-node[data-frontier="rejected"] { opacity: 0.62; }
 .card-node[data-stale="true"] { box-shadow: var(--shadow-card), 0 0 0 1px rgba(232, 84, 15, 0.55); }
 
 .card-head { display: flex; align-items: flex-start; gap: 8px; }
 .card-title {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 15.5px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.005em;
@@ -437,8 +465,8 @@ html, body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  font-size: 11.5px;
-  line-height: 1.62;
+  font-size: 13.5px;
+  line-height: 1.75;
   color: var(--ink-2);
 }
 .card-body p { margin: 0 0 4px; }
@@ -452,7 +480,7 @@ html, body {
   right: 10px;
   bottom: 7px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   color: var(--ink-3);
   opacity: 0.8;
@@ -460,58 +488,58 @@ html, body {
 .card-flag {
   flex: none;
   margin-top: 2px;
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 1px;
   background: var(--orange);
   color: var(--on-orange);
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   white-space: nowrap;
 }
 .card-flag.quiet { background: var(--paper-muted); color: var(--ink-2); }
 
-/* —— 前沿决策条：状态标 + 一句代价 + 两个动作，压到卡片底部 —— */
+/* —— 前沿决策条：状态标 + 一句代价 + 两个动作，压到卡片底部，留出呼吸 —— */
 .frontier-bar {
   flex: none;
-  margin-top: 2px;
-  padding-top: 7px;
+  margin-top: 3px;
+  padding-top: 9px;
   border-top: 1px solid var(--hairline-soft);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
-.frontier-line { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.frontier-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .frontier-state {
   flex: none;
-  padding: 1px 5px;
+  padding: 2px 7px;
   border-radius: 1px;
   background: var(--paper-muted);
   color: var(--ink-2);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   white-space: nowrap;
 }
 /* 橙只做动态信号：推荐标用橙底，字必须压回 #0B0B0A。 */
 .frontier-state.is-rec { background: var(--orange); color: var(--on-orange); font-weight: 600; }
 .frontier-cost {
-  font-size: 9.5px;
-  line-height: 1.4;
-  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.frontier-acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.frontier-acts .text-btn { padding: 3px 8px; font-size: 10px; }
+.frontier-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.frontier-acts .text-btn { padding: 4px 10px; font-size: 11.5px; }
 
 /* 受阻卡的前置说明：一行小字，不抢标题。 */
 .card-dep {
   margin: -2px 0 0;
-  font-size: 9.5px;
-  line-height: 1.45;
-  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -522,12 +550,12 @@ html, body {
 .stale-chip {
   flex: none;
   align-self: flex-start;
-  padding: 2px 6px;
+  padding: 3px 8px;
   border: 1px solid var(--orange);
   border-radius: 2px;
   background: transparent;
   color: var(--ink);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.02em;
   cursor: pointer;
 }
@@ -536,12 +564,12 @@ html, body {
 /* 选中卡片上的轻量动作条：只在选中时出现，不常驻占地。 */
 .card-acts { flex: none; display: flex; gap: 6px; }
 .card-act {
-  padding: 2px 7px;
+  padding: 3px 9px;
   border: 1px solid var(--hairline);
   border-radius: 2px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.02em;
   cursor: pointer;
 }
@@ -570,8 +598,8 @@ html, body {
   background: transparent;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.75;
 }
 .card-editor::placeholder { color: var(--ink-3); }
 
@@ -615,7 +643,7 @@ html, body {
 }
 .media-caption {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.02em;
   color: var(--ink-3);
   white-space: nowrap;
@@ -626,7 +654,7 @@ html, body {
   display: grid;
   place-content: center;
   height: 100%;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
   text-align: center;
   padding: 8px;
@@ -650,9 +678,9 @@ html, body {
 .blueprint-label {
   position: absolute;
   left: 0;
-  bottom: -16px;
+  bottom: -18px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.1em;
   color: var(--ink-3);
 }
@@ -675,7 +703,7 @@ html, body {
   background: var(--stage);
   border: 1px solid var(--hairline);
   border-radius: 2px 0 2px 0;
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.04em;
   color: var(--ink-3);
   font-family: var(--font-mono);
@@ -694,24 +722,24 @@ html, body {
 .edge-pill {
   position: absolute;
   pointer-events: all;
-  padding: 2px 7px;
+  padding: 3px 9px;
   border: 1px solid var(--hairline);
   border-radius: 999px;
   background: var(--paper);
   color: var(--ink-2);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.02em;
   white-space: nowrap;
   box-shadow: 0 6px 14px -12px rgba(0, 0, 0, 0.5);
 }
 .edge-pill:hover { color: var(--ink); border-color: var(--ink-3); }
 .edge-pill-input {
-  width: 96px;
+  width: 104px;
   border: none;
   outline: none;
   background: transparent;
   color: var(--ink);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   font-family: var(--font-ui);
 }
 
@@ -722,14 +750,14 @@ html, body {
   right: -1px;
   bottom: calc(100% - 6px);
   z-index: 6;
-  padding: 9px 10px 8px;
+  padding: 11px 12px 10px;
   background: var(--sheet);
   border: 1px dashed var(--orange);
   border-radius: 2px;
-  box-shadow: 0 16px 26px -22px rgba(0, 0, 0, 0.55);
-  font-size: 10.5px;
-  line-height: 1.55;
-  max-height: 240px;
+  box-shadow: inset 0 1px 0 var(--edge-glow), 0 16px 26px -22px rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+  line-height: 1.65;
+  max-height: 260px;
   overflow: auto;
 }
 .proposal-head {
@@ -737,11 +765,11 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 5px;
-  margin-bottom: 5px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
   border-bottom: 1px solid var(--hairline-soft);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.1em;
   color: var(--ink-3);
 }
@@ -759,14 +787,14 @@ html, body {
 .diff-line.del { color: var(--diff-del); text-decoration: line-through; text-decoration-thickness: 1px; }
 .diff-line.add { color: var(--diff-add); }
 .diff-line.same { color: var(--ink-3); }
-.proposal-actions { display: flex; gap: 6px; margin-top: 7px; }
+.proposal-actions { display: flex; gap: 8px; margin-top: 9px; }
 .proposal-btn {
-  padding: 3px 9px;
+  padding: 4px 12px;
   border: 1px solid var(--hairline);
   border-radius: 2px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
   transition: color 140ms var(--ease-out), border-color 140ms var(--ease-out);
 }
@@ -788,20 +816,20 @@ html, body {
   border-radius: 3px;
   box-shadow: var(--shadow-float);
   padding: 10px;
-  font-size: 11.5px;
+  font-size: var(--text-ui);
 }
 .file-menu { top: 54px; left: 12px; width: 268px; }
 .panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.08em;
   color: var(--ink-3);
   margin-bottom: 8px;
 }
 .panel-section + .panel-section { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--hairline-soft); }
-.panel-title { font-size: 9.5px; letter-spacing: 0.1em; color: var(--ink-3); margin-bottom: 5px; font-family: var(--font-mono); }
+.panel-title { font-size: var(--text-micro); letter-spacing: 0.1em; color: var(--ink-3); margin-bottom: 5px; font-family: var(--font-mono); }
 .canvas-list { list-style: none; margin: 0; padding: 0; max-height: 168px; overflow: auto; }
 .canvas-list li button {
   display: block;
@@ -811,7 +839,7 @@ html, body {
   border-radius: 2px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
@@ -829,7 +857,7 @@ html, body {
   border-radius: 2px;
   background: transparent;
   color: var(--ink);
-  font-size: 11px;
+  font-size: 12px;
   font-family: var(--font-ui);
   outline: none;
 }
@@ -845,19 +873,19 @@ html, body {
   border-radius: 2px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   text-align: left;
   cursor: pointer;
 }
 .ctx-item:hover { background: var(--hairline-soft); color: var(--ink); }
-.ctx-item small { display: block; font-size: 9.5px; color: var(--ink-3); margin-top: 1px; }
+.ctx-item small { display: block; font-size: var(--text-micro); color: var(--ink-3); margin-top: 1px; }
 
 .detective-pop { right: 12px; bottom: 62px; width: 296px; max-height: 52vh; overflow: auto; }
 .alert-item { padding: 5px 0; border-bottom: 1px solid var(--hairline-soft); }
 .alert-item:last-child { border-bottom: none; }
-.alert-code { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.08em; color: var(--orange); }
-.alert-title { font-size: 11.5px; color: var(--ink); margin: 2px 0; }
-.alert-detail { font-size: 10.5px; color: var(--ink-3); line-height: 1.5; }
+.alert-code { font-family: var(--font-mono); font-size: var(--text-micro); letter-spacing: 0.08em; color: var(--orange); }
+.alert-title { font-size: 13px; color: var(--ink); margin: 2px 0; }
+.alert-detail { font-size: 12px; color: var(--ink-3); line-height: 1.5; }
 .question-item {
   display: block;
   width: 100%;
@@ -868,13 +896,13 @@ html, body {
   border-radius: 2px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.55;
   text-align: left;
   cursor: pointer;
 }
 .question-item:hover { color: var(--ink); border-color: var(--hairline); }
-.empty-note { font-size: 10.5px; color: var(--ink-3); line-height: 1.6; }
+.empty-note { font-size: 12px; color: var(--ink-3); line-height: 1.6; }
 
 /* —— 左下过程草稿抽屉（半折不删，常驻入口） —— */
 .drawer-tab {
@@ -890,7 +918,7 @@ html, body {
   border-radius: 2px;
   background: var(--overlay);
   color: var(--ink-2);
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.04em;
   cursor: pointer;
   box-shadow: var(--shadow-float);
@@ -901,7 +929,7 @@ html, body {
 .drawer-count { font-family: var(--font-mono); color: var(--ink-3); }
 .drawer-panel { left: 12px; bottom: 56px; width: 288px; max-height: 46vh; overflow: auto; }
 .drawer-search { width: 100%; margin-bottom: 7px; }
-.drawer-empty { margin: 2px 0 4px; font-size: 10.5px; line-height: 1.6; color: var(--ink-3); }
+.drawer-empty { margin: 2px 0 4px; font-size: 12px; line-height: 1.6; color: var(--ink-3); }
 .drawer-item {
   display: flex;
   align-items: center;
@@ -925,7 +953,7 @@ html, body {
 }
 .drawer-meta:hover { background: var(--hairline-soft); }
 .drawer-title {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -933,13 +961,13 @@ html, body {
 }
 .drawer-meta:hover .drawer-title { color: var(--ink); }
 .drawer-meta small {
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.drawer-unfold { flex: none; padding: 3px 7px; font-size: 9.5px; }
+.drawer-unfold { flex: none; padding: 3px 8px; font-size: var(--text-micro); }
 
 /* —— 前沿堆积一句微提示：不遮卡片，不弹窗 —— */
 .frontier-hint {
@@ -954,7 +982,7 @@ html, body {
   border-radius: 2px;
   background: var(--overlay);
   color: var(--ink-3);
-  font-size: 10px;
+  font-size: 11.5px;
   line-height: 1.5;
   box-shadow: var(--shadow-float);
 }
@@ -976,9 +1004,9 @@ html, body {
   background: var(--overlay);
   box-shadow: var(--shadow-float);
 }
-.spotlight-text { font-size: 10.5px; color: var(--ink-2); letter-spacing: 0.02em; }
+.spotlight-text { font-size: 12px; color: var(--ink-2); letter-spacing: 0.02em; }
 .spotlight-acts { display: flex; gap: 6px; flex: none; }
-.spotlight-acts .text-btn { font-size: 10px; padding: 3px 8px; }
+.spotlight-acts .text-btn { font-size: 11.5px; padding: 3px 9px; }
 
 /* —— 收口弹窗：纸面、细线、零代写入口 —— */
 .modal-scrim {
@@ -999,14 +1027,14 @@ html, body {
   background: var(--paper);
   border: 1px solid var(--hairline);
 }
-.modal-lead { margin: 0 0 10px; font-size: 10.5px; line-height: 1.6; color: var(--ink-3); }
+.modal-lead { margin: 0 0 10px; font-size: 12px; line-height: 1.6; color: var(--ink-3); }
 .field { display: block; margin-bottom: 10px; }
-.field-label { display: block; margin-bottom: 4px; font-size: 11px; color: var(--ink); letter-spacing: 0.02em; }
+.field-label { display: block; margin-bottom: 4px; font-size: var(--text-ui); color: var(--ink); letter-spacing: 0.02em; }
 .field-label em {
   display: block;
   margin-top: 2px;
   font-style: normal;
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   line-height: 1.5;
   color: var(--ink-3);
 }
@@ -1019,7 +1047,7 @@ html, body {
   background: transparent;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.6;
   outline: none;
 }
@@ -1028,7 +1056,7 @@ html, body {
 .modal-input::placeholder, .modal-area::placeholder { color: var(--ink-3); }
 .field[data-error="true"] .modal-input,
 .field[data-error="true"] .modal-area { border-color: var(--danger); }
-.field-err { display: block; margin-top: 3px; font-size: 10px; color: var(--danger); }
+.field-err { display: block; margin-top: 3px; font-size: var(--text-micro); color: var(--danger); }
 .modal-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 /* —— 冲突提示条 —— */
@@ -1046,7 +1074,7 @@ html, body {
   background: var(--paper);
   border-bottom: 1px solid var(--orange);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   box-shadow: 0 10px 24px -22px rgba(0, 0, 0, 0.6);
 }
 .conflict-bar::before {
@@ -1081,7 +1109,7 @@ html, body {
   border-radius: 2px;
   background: var(--overlay);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   box-shadow: var(--shadow-float);
   pointer-events: none;
@@ -1093,11 +1121,7 @@ html, body {
    无框 34% : 66% 直落底纸：不画墨渍、不画黑圆戳、不描框。
    ============================================================ */
 
-:root {
-  --font-hand: "Xingkai SC", "STXingkai", "华文行楷", "Yuping SC", "Segoe Script", "Bradley Hand", "Snell Roundhand", cursive;
-}
-
-/* 深松烟墨砚台与「面用朱砂」：砚台面在日间是 #171615，夜间退到 #0B0B0A 才切得出来。 */
+/* 深松烟墨砚台与「面用朱砂」：砚台面在日间是 #171615，夜间靠 1px 亮边切出桌面。 */
 :root[data-theme="light"] {
   --slab: #171615;
   --slab-edge: #171615;
@@ -1109,7 +1133,7 @@ html, body {
 
 :root[data-theme="dark"] {
   --slab: #171615;
-  --slab-edge: rgba(237, 234, 227, 0.22);
+  --slab-edge: rgba(237, 234, 227, 0.18);
   --slab-ink: #edeae3;
   --slab-dim: rgba(237, 234, 227, 0.55);
   --slab-faint: rgba(237, 234, 227, 0.3);
@@ -1153,7 +1177,7 @@ html, body {
 }
 
 .brand-name {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.06em;
   white-space: nowrap;
@@ -1161,7 +1185,7 @@ html, body {
 
 .brand-sub {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.18em;
   color: var(--ink-3);
   white-space: nowrap;
@@ -1181,7 +1205,7 @@ html, body {
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.1em;
   color: var(--ink-3);
   white-space: nowrap;
@@ -1196,7 +1220,7 @@ html, body {
   opacity: 0.7;
 }
 
-/* —— 左 34%：手写签名名片 —— */
+/* —— 左 34%：手写签名名片。整组垂直居中，上下权重拉齐，不留死空洞。 —— */
 .home-split {
   position: relative;
   z-index: 3;
@@ -1210,10 +1234,10 @@ html, body {
 .home-left {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 24px;
+  justify-content: center;
+  gap: clamp(28px, 5vh, 56px);
   min-width: 0;
-  padding: 5vh 34px 26px;
+  padding: 24px 34px 32px;
 }
 
 .home-left-main {
@@ -1234,9 +1258,9 @@ html, body {
   flex-wrap: wrap;
   gap: 2px 6px;
   margin: 0;
-  font-family: var(--font-hand);
-  font-weight: 400;
-  font-size: clamp(36px, 3.5vw, 56px);
+  font-family: var(--font-ui);
+  font-weight: 300;
+  font-size: var(--text-display);
   line-height: 1.08;
   letter-spacing: 0.02em;
   color: var(--ink);
@@ -1244,6 +1268,7 @@ html, body {
 
 .greet-hi {
   font-size: 0.58em;
+  font-weight: 300;
   color: var(--ink-2);
   margin-right: 2px;
 }
@@ -1278,19 +1303,47 @@ html, body {
   stroke-linejoin: round;
 }
 
+/* 默认「嗨，芯火」：细钢笔连笔线稿，逐笔轻描入纸，不用系统楷体。 */
+.greet-ink-default {
+  height: clamp(46px, 4.4vw, 64px);
+  width: auto;
+  max-width: 100%;
+  color: var(--ink);
+}
+
+.greet-ink-default path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: greet-draw 620ms var(--ease-out) forwards;
+  animation-delay: calc(var(--i, 0) * 42ms);
+}
+
+@keyframes greet-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .greet-ink-default path { animation: none; stroke-dashoffset: 0; }
+}
+
 /* 极微入纸朱砂小印：不刺眼，只做落款的一点红。 */
 .seal {
   display: inline-grid;
   place-items: center;
   align-self: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   margin-left: 4px;
   border: 1px solid currentColor;
   border-radius: 1px;
   color: var(--vermilion);
   font-family: var(--font-ui);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   line-height: 1;
   opacity: 0.55;
   transform: rotate(-2deg);
@@ -1304,9 +1357,9 @@ html, body {
   border-bottom: 1px dotted var(--hairline);
   background: transparent;
   color: var(--ink-3);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.1em;
-  opacity: 0.6;
+  opacity: 0.72;
   cursor: pointer;
   transition: opacity 160ms var(--ease-out), color 160ms var(--ease-out);
 }
@@ -1314,8 +1367,8 @@ html, body {
 .resign:hover { opacity: 1; color: var(--ink-2); }
 
 .home-sub {
-  margin: 18px 0 0;
-  font-size: 12.5px;
+  margin: 20px 0 0;
+  font-size: 13.5px;
   line-height: 1.95;
   letter-spacing: 0.06em;
   color: var(--ink-2);
@@ -1328,13 +1381,13 @@ html, body {
 
 .guide-link {
   align-self: flex-start;
-  margin-top: 14px;
+  margin-top: 16px;
   padding: 0;
   border: none;
   background: transparent;
   color: var(--ink-3);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.14em;
   cursor: pointer;
 }
@@ -1441,8 +1494,8 @@ html, body {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  padding-top: 18px;
+  gap: 28px 14px;
+  padding-top: 30px;
   margin: auto 0;
   overflow: hidden;
 }
@@ -1459,32 +1512,55 @@ html, body {
   gap: 8px;
   min-height: 0;
   min-width: 0;
-  padding: 18px 14px 0;
-  border: 1px solid var(--hairline);
+  padding: 30px 16px 0;
+  border: none;
   border-radius: 2px;
-  background: var(--paper);
+  background: transparent;
   color: var(--ink);
   font-family: var(--font-ui);
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
-  box-shadow: 0 1px 0 rgba(26, 25, 23, 0.03);
-  transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-out), border-color 200ms var(--ease-out);
+  overflow: visible;
+  transition: transform 260ms var(--ease-out);
 }
 
-.folder-card:hover {
-  transform: translateY(-2px);
+.folder-card:hover { transform: translateY(-2px); }
+.folder-card:active { transform: translateY(0); }
+
+/* 前袋：匣的真正纸面，盖住索引纸下半；纸片从顶部袋口往上抽。 */
+.folder-front {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: var(--paper);
+  box-shadow: inset 0 1px 0 var(--edge-glow), 0 1px 0 rgba(26, 25, 23, 0.03);
+  pointer-events: none;
+  transition: border-color 200ms var(--ease-out), box-shadow 260ms var(--ease-out);
+}
+
+.folder-card:hover .folder-front {
   border-color: var(--rule);
   box-shadow: var(--shadow-card);
 }
 
-.folder-card:active { transform: translateY(0); }
+.folder-head,
+.folder-foot,
+.slab-head,
+.slab-title,
+.slab-note,
+.slab-blueprint {
+  position: relative;
+  z-index: 2;
+}
 
 /* 平口拇指槽：顶边正中一枚内凹 U 槽，纯 CSS 挖出来，不用波浪花边。 */
 .thumb-notch {
   position: absolute;
   top: -1px;
   left: 50%;
+  z-index: 2;
   width: 46px;
   height: 9px;
   transform: translateX(-50%);
@@ -1498,12 +1574,12 @@ html, body {
 .folder-head {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 
 .folder-title {
-  font-size: 13px;
+  font-size: var(--text-heading);
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.005em;
@@ -1516,14 +1592,14 @@ html, body {
 
 .folder-count {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   color: var(--ink-3);
 }
 
 .folder-foot {
   margin-top: auto;
-  margin-bottom: 26px;
+  margin-bottom: 16px;
   color: var(--ink-3);
   opacity: 0.72;
 }
@@ -1531,60 +1607,81 @@ html, body {
 .folder-glyph {
   display: block;
   width: 100%;
-  height: 30px;
+  height: 34px;
   overflow: visible;
 }
 
-/* 内层纸索引片：静置只露一条，悬停上滑 8px 露出卡号与标题。 */
+/* 顶部袋口索引纸：静置探出 12px 纸角与半个标签，悬停上抽 14px 完整露出卡号与卡名。 */
 .folder-slip {
   position: absolute;
   left: 10px;
   right: 10px;
-  bottom: 0;
+  top: 0;
+  z-index: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
-  height: 30px;
-  padding: 0 8px;
+  height: 36px;
+  padding: 5px 9px;
   border: 1px solid var(--hairline);
-  border-bottom: none;
   border-radius: 2px 2px 0 0;
   background: var(--paper-muted);
+  box-shadow: inset 0 1px 0 var(--edge-glow);
   overflow: hidden;
-  transform: translateY(7px);
+  transform: translateY(-9px);
   transition: transform 260ms var(--ease-out);
 }
 
-.folder-card:hover .folder-slip { transform: translateY(0); }
+.folder-card:hover .folder-slip { transform: translateY(-26px); }
+
+.slip-no,
+.slip-title {
+  opacity: 0;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.folder-card:hover .slip-no,
+.folder-card:hover .slip-title { opacity: 1; }
 
 .slip-no {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   color: var(--ink-3);
 }
 
 .slip-title {
-  font-size: 9.5px;
-  line-height: 1;
+  font-size: 11.5px;
+  line-height: 1.4;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* 深松烟墨 SKILL 匣：暗底、朱砂面胶囊、暗底蓝图。 */
-.folder-card.is-slab {
-  border-color: var(--slab-edge);
+/* 深松烟墨 SKILL 匣：暗底前袋、顶部对称抽纸、朱砂面胶囊、暗底蓝图。 */
+.folder-card.is-slab { color: var(--slab-ink); }
+
+.folder-card.is-slab .folder-front {
   background: var(--slab);
-  color: var(--slab-ink);
+  border-color: var(--slab-edge);
+  box-shadow: inset 0 1px 0 rgba(237, 234, 227, 0.06), 0 1px 0 rgba(26, 25, 23, 0.05);
 }
 
-.folder-card.is-slab:hover {
+.folder-card.is-slab:hover .folder-front {
   border-color: var(--slab-edge);
   box-shadow: var(--shadow-card);
 }
+
+.folder-slip.is-slab {
+  background: #242321;
+  border-color: rgba(237, 234, 227, 0.14);
+  box-shadow: none;
+}
+
+.folder-slip.is-slab .slip-no { color: var(--slab-dim); }
+.folder-slip.is-slab .slip-title { color: var(--slab-faint); }
 
 .thumb-notch.is-slab {
   border: none;
@@ -1598,24 +1695,24 @@ html, body {
 }
 
 .slab-pill {
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--vermilion-face);
   color: #faf9f6;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.16em;
 }
 
 .slab-count {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.1em;
   color: var(--slab-dim);
 }
 
 .slab-title {
-  font-size: 13px;
+  font-size: var(--text-heading);
   font-weight: 600;
   line-height: 1.35;
   color: var(--slab-ink);
@@ -1623,7 +1720,7 @@ html, body {
 
 .slab-note {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.06em;
   color: var(--slab-dim);
   overflow: hidden;
@@ -1674,7 +1771,7 @@ html, body {
 }
 
 .new-label {
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   letter-spacing: 0.04em;
 }
 
@@ -1749,14 +1846,14 @@ html, body {
 
 .pager-count {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   color: var(--ink-3);
 }
 
 .home-empty {
   margin: 16px 0 0;
-  font-size: 11px;
+  font-size: var(--text-ui);
   line-height: 1.7;
   color: var(--ink-3);
 }
@@ -1783,7 +1880,7 @@ html, body {
 
 .guide-list li {
   margin-bottom: 6px;
-  font-size: 11px;
+  font-size: var(--text-ui);
   line-height: 1.75;
   color: var(--ink-2);
 }
@@ -1814,7 +1911,7 @@ html, body {
 
 .drawer-lead {
   margin: 0 0 12px;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.75;
   color: var(--ink-3);
 }
@@ -1848,7 +1945,7 @@ html, body {
   border: 1px solid var(--hairline);
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: var(--text-micro);
   letter-spacing: 0.04em;
   color: var(--ink-3);
   text-align: center;
@@ -1856,7 +1953,7 @@ html, body {
 }
 
 .skill-name {
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1865,7 +1962,7 @@ html, body {
 
 .skill-path {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1878,7 +1975,7 @@ html, body {
 
 .skill-body p {
   margin: 0 0 8px;
-  font-size: 10.5px;
+  font-size: var(--text-ui);
   line-height: 1.75;
   color: var(--ink-2);
 }
@@ -1924,7 +2021,7 @@ html, body {
   position: absolute;
   left: 16px;
   top: 12px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   color: var(--ink-3);
   pointer-events: none;
@@ -1942,7 +2039,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.04em;
   color: var(--ink-3);
 }
@@ -1960,7 +2057,7 @@ html, body {
   background: var(--overlay);
   box-shadow: var(--shadow-float);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   pointer-events: none;
 }
@@ -1987,8 +2084,8 @@ html, body {
   --grid-line: rgba(237, 234, 227, 0.05);
   --deck-paper: #1f1e1d;
   --deck-base: #171615;
-  --wing-bg: #1f1e1d;
-  --wing-bg-sealed: #242321;
+  --wing-bg: #171615;
+  --wing-bg-sealed: #1f1e1d;
   --cursor-bg: #edeae3;
   --cursor-ink: #0b0b0a;
   --blind-sheet: rgba(23, 22, 21, 0.5);
@@ -2032,18 +2129,18 @@ html, body {
 
 .lib-folder-no {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-micro);
   letter-spacing: 0.14em;
   color: var(--vermilion-ink);
 }
 
 .lib-crumb-dot {
-  font-size: 10px;
+  font-size: var(--text-micro);
   color: var(--ink-3);
 }
 
 .lib-title {
-  font-size: 14px;
+  font-size: var(--text-heading);
   font-weight: 600;
   letter-spacing: 0.01em;
   max-width: 30vw;
@@ -2060,14 +2157,14 @@ html, body {
 }
 
 .lib-pill {
-  padding: 4px 9px;
+  padding: 4px 10px;
   border: 0;
   border-bottom: 1px solid transparent;
   border-radius: 2px 2px 0 0;
   background: transparent;
   color: var(--ink-3);
   font-family: var(--font-ui);
-  font-size: 10.5px;
+  font-size: var(--text-ui);
   letter-spacing: 0.02em;
   white-space: nowrap;
   cursor: pointer;
@@ -2078,9 +2175,9 @@ html, body {
 .lib-pill[data-on="true"] { color: var(--ink); border-bottom-color: var(--ink); }
 
 .lib-pill-count {
-  margin-left: 3px;
+  margin-left: 4px;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.08em;
   color: var(--ink-3);
 }
@@ -2102,7 +2199,7 @@ html, body {
 
 .lib-search-slash {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--vermilion-ink);
 }
 
@@ -2114,7 +2211,7 @@ html, body {
   background: transparent;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   outline: none;
 }
 
@@ -2147,9 +2244,9 @@ html, body {
 }
 
 .lib-hint {
-  margin: 18px 0 0;
+  margin: 20px 0 0;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.05em;
   color: var(--ink-3);
   text-align: center;
@@ -2157,7 +2254,7 @@ html, body {
 
 .lib-empty { margin: auto; }
 
-/* —— 微笑 U 弧：两翼哑光窄签沿抛物线抬升，中央主卡 0° 正位 —— */
+/* —— 0° 微笑 U 弧：两翼纵版建筑标本牌沿抛物线竖直抬升，中央主卡 0° 正位 —— */
 
 .deck {
   width: 100%;
@@ -2171,7 +2268,7 @@ html, body {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
 }
 
@@ -2180,18 +2277,22 @@ html, body {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  align-items: flex-start;
-  margin-top: calc(46px + var(--lift, 0px));
-  padding: 8px 9px 9px;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: calc(12px + var(--lift, 0px));
+  padding: 18px 16px;
   border: 0;
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--wing-bg);
   color: var(--ink-2);
   text-align: left;
   cursor: pointer;
-  box-shadow: inset 0 0 0 1px var(--hairline-soft), 0 12px 20px -18px rgba(36, 37, 27, 0.42);
-  transform: rotate(var(--rot, 0deg)) scale(var(--scale, 1));
+  box-shadow:
+    inset 0 0 0 1px var(--hairline-soft),
+    inset 0 1px 0 var(--edge-glow),
+    0 2px 5px -2px rgba(36, 37, 27, 0.12),
+    0 18px 30px -22px rgba(36, 37, 27, 0.4);
+  transform: scale(var(--scale, 1));
   transform-origin: 50% 100%;
   transition:
     transform 380ms var(--ease-out),
@@ -2204,30 +2305,60 @@ html, body {
 .wing:hover { color: var(--ink); filter: brightness(1.02); }
 .wing:focus-visible { outline: 1px solid var(--ink-3); outline-offset: 2px; }
 
+.wing-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .wing-no {
   font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.1em;
-  color: var(--ink-3);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--ink);
 }
 
 .wing-name {
+  margin-top: auto;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-  font-size: 10.5px;
-  line-height: 1.35;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
 }
 
+.wing-tag {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 封存朱砂方标 / 待破细线微标：右上角一枚，安静但读得清。 */
 .wing-seal {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 4px;
-  height: 4px;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 3px;
   background: var(--vermilion);
   border-radius: 1px;
+}
+
+.wing-mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 3px;
+  border: 1px solid var(--ink-3);
+  border-radius: 50%;
+  opacity: 0.65;
 }
 
 /* 展看时：只让两侧退隐卡柔焦，底层网格一条都不动。 */
@@ -2248,16 +2379,19 @@ html, body {
   flex: 0 1 var(--deck-card-w, 660px);
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 152px;
+  grid-template-columns: minmax(0, 1fr) 180px;
   grid-template-areas:
     "top plot"
     "lower lower";
-  column-gap: 16px;
-  padding: 20px 22px 0;
+  column-gap: 18px;
+  padding: 22px 24px 0;
+  border: 1px solid var(--hairline);
   border-radius: 3px;
   background: var(--deck-paper);
   box-shadow:
+    inset 0 1px 0 var(--edge-glow),
     0 1px 0 rgba(26, 25, 23, 0.05),
+    0 3px 8px -3px rgba(36, 37, 27, 0.12),
     0 24px 46px -32px rgba(36, 37, 27, 0.38);
   animation: spec-rise 340ms var(--ease-out);
   transition: transform 340ms var(--ease-out), box-shadow 340ms var(--ease-out);
@@ -2266,7 +2400,9 @@ html, body {
 .deck.is-focused .spec-card {
   transform: scale(1.018);
   box-shadow:
+    inset 0 1px 0 var(--edge-glow),
     0 1px 0 rgba(26, 25, 23, 0.05),
+    0 4px 10px -3px rgba(36, 37, 27, 0.14),
     0 32px 58px -30px rgba(36, 37, 27, 0.42);
 }
 
@@ -2289,17 +2425,17 @@ html, body {
 
 .spec-no {
   font-family: var(--font-mono);
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 500;
   letter-spacing: 0.06em;
   color: var(--ink);
 }
 
 .spec-state {
-  padding: 1px 5px;
+  padding: 2px 7px;
   border: 1px solid var(--hairline);
   border-radius: 2px;
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.12em;
   color: var(--ink-3);
 }
@@ -2310,8 +2446,8 @@ html, body {
 }
 
 .spec-title {
-  margin: 9px 0 10px;
-  font-size: 25px;
+  margin: 10px 0 12px;
+  font-size: 26px;
   font-weight: 600;
   line-height: 1.16;
   letter-spacing: -0.02em;
@@ -2322,15 +2458,15 @@ html, body {
 .spec-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
 }
 
 .spec-tag {
-  padding: 2px 7px;
+  padding: 2px 8px;
   border: 1px solid var(--hairline);
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.05em;
   color: var(--ink-3);
 }
@@ -2353,15 +2489,15 @@ html, body {
 /* 展看 / 收回：一只小控制，浮在卡片右上肩 */
 .spec-zoom {
   position: absolute;
-  top: -24px;
+  top: -26px;
   right: 0;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border: 1px solid var(--hairline);
   border-radius: 2px;
   background: var(--stage);
   color: var(--ink-3);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--text-micro);
   letter-spacing: 0.1em;
   cursor: pointer;
   transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
@@ -2374,7 +2510,7 @@ html, body {
   grid-area: lower;
   display: grid;
   grid-template-rows: auto auto auto;
-  margin: 16px -22px 0;
+  margin: 18px -24px 0;
 }
 
 .spec-pair {
@@ -2385,15 +2521,15 @@ html, body {
 
 .spec-cell {
   min-width: 0;
-  padding: 12px 18px 14px;
+  padding: 14px 20px 16px;
 }
 
 .spec-pair > .spec-cell + .spec-cell { border-left: 1px solid var(--hairline); }
 
 .spec-label {
-  margin: 0 0 6px;
+  margin: 0 0 7px;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   font-weight: 500;
   letter-spacing: 0.14em;
   color: var(--ink-3);
@@ -2402,8 +2538,8 @@ html, body {
 .editable-text {
   margin: 0;
   border-radius: 2px;
-  font-size: 12.5px;
-  line-height: 1.85;
+  font-size: var(--text-body);
+  line-height: 1.8;
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
@@ -2419,14 +2555,14 @@ html, body {
 .spec-input {
   display: block;
   width: 100%;
-  min-height: 78px;
-  padding: 8px 10px;
+  min-height: 84px;
+  padding: 9px 11px;
   border: 1px solid var(--hairline);
   border-radius: 2px;
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: var(--text-body);
   line-height: 1.8;
   resize: vertical;
   outline: none;
@@ -2436,9 +2572,9 @@ html, body {
 
 .spec-save-hint {
   display: block;
-  margin-top: 5px;
+  margin-top: 6px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: var(--text-micro);
   letter-spacing: 0.05em;
   color: var(--ink-3);
 }
@@ -2450,17 +2586,18 @@ html, body {
   background: var(--deck-base);
 }
 
-.spec-base .spec-cell { padding: 10px 18px 12px; }
+.spec-base .spec-cell { padding: 12px 20px 14px; }
 
 /* 已封存的标本：右缘冲裁出一枚 8px 朱砂半圆，像打孔验真 */
 .spec-notch {
   position: absolute;
   right: 0;
-  top: 14px;
-  width: 8px;
-  height: 16px;
-  border-radius: 8px 0 0 8px;
+  top: 50%;
+  width: 9px;
+  height: 18px;
+  border-radius: 9px 0 0 9px;
   background: var(--vermilion);
+  transform: translateY(-50%);
 }
 
 .spec-acts {
@@ -2468,14 +2605,14 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 18px 10px;
+  padding: 9px 20px 12px;
   border-top: 1px solid var(--hairline);
 }
 
 .spec-origin {
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--text-micro);
   letter-spacing: 0.02em;
   color: var(--ink-3);
   white-space: nowrap;
@@ -2498,7 +2635,7 @@ html, body {
   backdrop-filter: blur(14px) saturate(1.15);
   -webkit-backdrop-filter: blur(14px) saturate(1.15);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.12em;
   animation: spec-blind-in 120ms var(--ease-out);
 }
@@ -2514,14 +2651,14 @@ html, body {
   to { opacity: 1; }
 }
 
-/* —— 底部 2D 游标琴键轨：刻度只有长短线，编号只在滑块里 —— */
+/* —— 底部 2D 游标比例尺：长/中/短三级刻度，编号只在滑块里，封存槽挂朱砂书签旗 —— */
 
 .vernier {
   position: absolute;
   left: 50%;
   bottom: 24px;
   z-index: 6;
-  width: min(860px, calc(100vw - 44px));
+  width: min(1040px, calc(100vw - 48px));
   height: 44px;
   transform: translateX(-50%);
   cursor: ew-resize;
@@ -2553,8 +2690,14 @@ html, body {
   width: 1px;
   height: 5px;
   background: var(--ink-3);
-  opacity: 0.5;
+  opacity: 0.45;
   transform: translateX(-50%);
+}
+
+.vernier-tick.is-mid {
+  top: 26px;
+  height: 9px;
+  opacity: 0.62;
 }
 
 .vernier-tick.is-key {
@@ -2565,61 +2708,80 @@ html, body {
   opacity: 0.85;
 }
 
+/* 已封存槽位上方：一枚精密朱砂书签小方旗。 */
 .vernier-bookmark {
   position: absolute;
-  left: 0;
-  top: -7px;
-  width: 4px;
-  height: 4px;
+  left: 50%;
+  top: -12px;
+  width: 7px;
+  height: 9px;
   background: var(--vermilion);
   transform: translateX(-50%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
 }
 
 .vernier-cursor {
   position: absolute;
-  bottom: 14px;
+  bottom: 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  width: 30px;
-  height: 80px;
-  padding: 7px 0 8px;
+  gap: 4px;
+  width: 34px;
+  height: 112px;
+  padding: 10px 0;
   border-radius: 2px;
   background: var(--cursor-bg);
   color: var(--cursor-ink);
-  box-shadow: 0 12px 22px -14px rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 0 var(--edge-glow), 0 12px 22px -14px rgba(0, 0, 0, 0.55);
   transform: translateX(-50%);
   transition: left 320ms var(--ease-out);
   pointer-events: none;
 }
 
+/* 滑块上方一条极细虚线准星，微微指向中央主卡。 */
+.vernier-cursor::before {
+  content: "";
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  width: 0;
+  height: 22px;
+  border-left: 1px dashed var(--ink-3);
+  opacity: 0.5;
+  transform: translateX(-50%);
+}
+
 .vernier-no {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.04em;
 }
 
+/* 单竖行：nowrap 锁死一列，超出末尾柔和渐隐，绝不把字切半或折双排。 */
 .vernier-name {
-  max-height: 56px;
+  max-height: 74px;
   overflow: hidden;
   writing-mode: vertical-rl;
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  opacity: 0.86;
+  white-space: nowrap;
+  font-size: var(--text-micro);
+  letter-spacing: 0.08em;
+  opacity: 0.88;
+  -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 82%, transparent 100%);
 }
 
 @media (max-width: 1180px) {
   .spec-card { --deck-card-w: 560px; }
-  .spec-title { font-size: 22px; }
+  .spec-title { font-size: 24px; }
 }
 
 @media (max-width: 900px) {
   .library-bar { flex-wrap: wrap; row-gap: 8px; padding: 12px 20px 8px; }
   .lib-title { max-width: 44vw; }
   .lib-search { min-width: 170px; }
-  .spec-card { grid-template-columns: minmax(0, 1fr) 118px; }
+  .spec-card { grid-template-columns: minmax(0, 1fr) 132px; }
 }
 
 @media (max-width: 680px) {
@@ -2630,37 +2792,40 @@ html, body {
   .deck-arc { gap: 8px; }
   .spec-card {
     --deck-card-w: 100%;
-    grid-template-columns: minmax(0, 1fr) 96px;
-    padding: 16px 16px 0;
+    grid-template-columns: minmax(0, 1fr) 104px;
+    padding: 16px 18px 0;
   }
-  .spec-lower { margin: 14px -16px 0; }
-  .spec-title { font-size: 20px; }
+  .spec-lower { margin: 14px -18px 0; }
+  .spec-title { font-size: 22px; }
   .spec-input { min-height: 88px; }
-  .spec-acts { padding: 6px 14px 9px; }
+  .spec-acts { padding: 8px 16px 10px; }
   .spec-origin { display: none; }
   .vernier { width: calc(100vw - 24px); bottom: 18px; }
   .lib-body { padding: 30px 12px 132px; }
 }
 
 @media (max-width: 480px) {
-  .lib-title { max-width: 52vw; font-size: 13px; }
-  .lib-pill { padding: 4px 6px; font-size: 10px; }
-  .spec-card { grid-template-columns: minmax(0, 1fr) 76px; column-gap: 10px; }
-  .spec-no { font-size: 17px; }
-  .spec-title { font-size: 18px; }
+  .lib-title { max-width: 52vw; font-size: 14px; }
+  .lib-pill { padding: 4px 6px; font-size: 11px; }
+  .spec-card { grid-template-columns: minmax(0, 1fr) 84px; column-gap: 10px; }
+  .spec-no { font-size: 18px; }
+  .spec-title { font-size: 20px; }
+  .spec-cell { padding: 12px 16px 14px; }
+  .spec-base .spec-cell { padding: 10px 16px 12px; }
   .spec-pair { grid-template-columns: minmax(0, 1fr); }
   .spec-pair > .spec-cell + .spec-cell { border-left: 0; border-top: 1px solid var(--hairline); }
-  .editable-text { font-size: 12px; line-height: 1.8; }
-  .spec-zoom { top: -22px; font-size: 8.5px; padding: 2px 6px; }
-  .lib-hint { font-size: 8.5px; line-height: 1.7; }
+  .editable-text { font-size: 13.5px; line-height: 1.8; }
+  .spec-zoom { top: -24px; font-size: 11px; padding: 2px 7px; }
+  .lib-hint { font-size: 11px; line-height: 1.7; }
 }
 
 @media (max-width: 1080px) {
-  .home { overflow: auto; }
+  .home { overflow: auto; height: auto; min-height: 100%; }
   .home-topbar { flex-wrap: wrap; padding: 14px 24px 10px; }
-  .home-split { grid-template-columns: 1fr; grid-template-rows: auto; }
+  .home-split { grid-template-columns: 1fr; grid-template-rows: auto; flex: none; }
   .home-left { padding: 8px 24px 22px; gap: 20px; }
   .home-right { min-height: 540px; padding: 0 24px 26px; }
+  .folder-grid { flex: none; max-height: none; }
   .guide-card { left: 24px; bottom: 90px; }
 }
 
@@ -2669,10 +2834,11 @@ html, body {
   .home-topbar { gap: 8px; }
   .greet { font-size: clamp(30px, 8vw, 40px); }
   .greet-ink { height: 34px; max-width: 58%; }
-  .home-sub { font-size: 11.5px; line-height: 1.9; }
+  .greet-ink-default { height: 44px; }
+  .home-sub { font-size: 12.5px; line-height: 1.9; }
   .folder-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(3, minmax(0, 190px));
+    grid-template-rows: repeat(3, 190px);
     margin: 0;
   }
   .home-right { min-height: 780px; }
@@ -2682,21 +2848,21 @@ html, body {
 @media (max-width: 540px) {
   .home { overflow: auto; overflow-x: hidden; }
   .home-topbar { flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 16px 8px; }
-  .brand-name { font-size: 11px; letter-spacing: 0.04em; }
+  .brand-name { font-size: 12px; letter-spacing: 0.04em; }
   .home-tools { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
-  .home-tools .text-btn { padding: 3px 6px; font-size: 10px; }
-  .home-counts { font-size: 8.5px; letter-spacing: 0.06em; }
+  .home-tools .text-btn { padding: 3px 7px; font-size: 11px; }
+  .home-counts { font-size: 11px; letter-spacing: 0.06em; }
   .home-counts::before { width: 4px; height: 4px; }
   .home-left { padding: 6px 16px 18px; }
   .home-right { padding: 0 16px 22px; min-height: 820px; }
   .folder-grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: repeat(6, minmax(0, 150px));
-    gap: 10px;
-    padding-top: 12px;
+    grid-template-rows: repeat(6, 150px);
+    gap: 28px 10px;
+    padding-top: 26px;
     margin: 0;
   }
-  .folder-card { padding: 14px 12px 0; }
+  .folder-card { padding: 28px 12px 0; }
   .home-sign { justify-content: flex-start; }
   .guide-card { left: 16px; right: 16px; width: auto; bottom: 80px; }
 }
@@ -2717,19 +2883,19 @@ html, body {
   .title-main, .title-sub { max-width: none; }
   .island-left .divider { display: none; }
   .perm-switch { gap: 0; }
-  .perm-item { padding: 4px 4px 4px 6px; font-size: 9.5px; }
+  .perm-item { padding: 4px 4px 4px 6px; font-size: 11px; }
   .perm-item::before { left: 0; top: 6px; bottom: 6px; }
-  .badge-pending { padding: 3px 5px; font-size: 9px; }
-  .text-btn { padding: 4px 7px; font-size: 10px; }
+  .badge-pending { padding: 3px 6px; font-size: 11px; }
+  .text-btn { padding: 4px 8px; font-size: 11px; }
   .island-right .divider { display: none; }
   /* 工具坞：9 个小件横排，间距压到最小也互不覆盖，居中不溢出 */
   .dock { bottom: 10px; left: 50%; gap: 0; padding: 4px 5px; max-width: calc(100vw - 16px); }
   .dock-btn { width: 24px; height: 24px; }
-  .dock-zoom { min-width: 32px; font-size: 9px; padding: 0 2px; }
+  .dock-zoom { min-width: 34px; font-size: 11px; padding: 0 2px; }
   .dock-sep { margin: 0; }
   .detective-dot { margin: 0 2px; }
   /* 抽屉入口挪到工具坞上方，避免和居中工具坞抢同一行 */
-  .drawer-tab { left: 8px; bottom: 52px; padding: 4px 8px; font-size: 9.5px; }
+  .drawer-tab { left: 8px; bottom: 52px; padding: 4px 8px; font-size: 11px; }
   .drawer-panel { left: 8px; bottom: 88px; width: calc(100vw - 16px); max-height: 52vh; }
   .spotlight-bar {
     left: 8px;
@@ -2742,11 +2908,11 @@ html, body {
     gap: 6px;
     padding: 6px 8px;
   }
-  .spotlight-text { font-size: 9.5px; line-height: 1.5; }
+  .spotlight-text { font-size: 11px; line-height: 1.5; }
   .spotlight-acts { justify-content: flex-end; }
-  .frontier-hint { right: 8px; left: 8px; top: 108px; max-width: none; font-size: 9.5px; }
-  .toast { bottom: 168px; max-width: calc(100vw - 16px); font-size: 10px; }
+  .frontier-hint { right: 8px; left: 8px; top: 108px; max-width: none; font-size: 11px; }
+  .toast { bottom: 168px; max-width: calc(100vw - 16px); font-size: 11px; }
   .detective-pop { right: 8px; left: 8px; width: auto; bottom: 52px; }
   .modal { width: calc(100vw - 16px); padding: 12px; }
-  .card-acts .card-act { font-size: 9px; }
+  .card-acts .card-act { font-size: 11px; }
 }

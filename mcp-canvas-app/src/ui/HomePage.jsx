@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { copyOf } from "./home-copy.js";
 import { demoOverview } from "./home-demo.js";
 import { readProfile, writeProfile } from "./home-profile.js";
-import { XhMark, ChannelRow } from "./HomeMarks.jsx";
+import { XhMark, ChannelRow, DefaultGreetInk } from "./HomeMarks.jsx";
 import { FolderCard, NewTopicSlot, SkillSlab } from "./FolderCards.jsx";
 import { SignatureModal } from "./SignatureModal.jsx";
 
@@ -196,19 +196,26 @@ export function HomePage({
           <div className="home-left-main">
             <div className="greet-wrap">
               <h1 className="greet">
-                <span className="greet-hi">{copy.hi}</span>
                 {inkPaths.length ? (
-                  <svg
-                    className="greet-ink"
-                    viewBox="0 0 600 200"
-                    preserveAspectRatio="xMinYMid meet"
-                    role="img"
-                    aria-label={ownerName}
-                  >
-                    {inkPaths.map((d, index) => <path key={index} d={d} />)}
-                  </svg>
+                  <>
+                    <span className="greet-hi">{copy.hi}</span>
+                    <svg
+                      className="greet-ink"
+                      viewBox="0 0 600 200"
+                      preserveAspectRatio="xMinYMid meet"
+                      role="img"
+                      aria-label={ownerName}
+                    >
+                      {inkPaths.map((d, index) => <path key={index} d={d} />)}
+                    </svg>
+                  </>
+                ) : ownerName === "芯火" ? (
+                  <DefaultGreetInk />
                 ) : (
-                  <span className="greet-name">{ownerName}</span>
+                  <>
+                    <span className="greet-hi">{copy.hi}</span>
+                    <span className="greet-name">{ownerName}</span>
+                  </>
                 )}
                 <span className="seal" aria-hidden="true">芯</span>
               </h1>

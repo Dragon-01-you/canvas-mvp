@@ -6,13 +6,14 @@ import { arcGeometry } from "./library-model.js";
  * 这一层只管摆位置与画质感：状态与落盘全在 LibraryPage，自己不存真源。
  */
 
-const WING_WIDTH = 104;
+const WING_WIDTH = 152;
+const WING_HEIGHT = 220;
 
-/** 窄屏逐级收翼：远翼先收起，中央主卡始终 0° 正位、不横溢。 */
+/** 窄屏逐级收翼：远翼先收起，中央主卡始终 0° 正位、不横溢。纵版标本牌更宽，阈值随之放宽。 */
 function wingSpanOf(width) {
-  if (width >= 1420) return 3;
-  if (width >= 1180) return 2;
-  if (width >= 640) return 1;
+  if (width >= 1720) return 3;
+  if (width >= 1400) return 2;
+  if (width >= 1000) return 1;
   return 0;
 }
 
@@ -183,6 +184,7 @@ export function SpecimenDeck({
   const wingNode = (wing) => {
     const geo = arcGeometry(wing.offset);
     const item = wing.item;
+    const wingTag = (item.tags && item.tags[0]) || (item.sealed ? copy.libSeal : copy.libDraft);
     return (
       <button
         key={item.key}
@@ -190,16 +192,21 @@ export function SpecimenDeck({
         className={`wing${item.sealed ? " is-sealed" : ""}${focused ? " is-dimmed" : ""}`}
         style={{
           "--lift": `${geo.lift}px`,
-          "--rot": `${geo.rotate}deg`,
           "--scale": geo.scale,
           width: `${WING_WIDTH}px`,
+          height: `${WING_HEIGHT}px`,
         }}
         title={`${item.serial} ${item.name}`}
         onClick={() => onSelect(item.key)}
       >
-        <span className="wing-no">{item.serial}</span>
+        <span className="wing-top">
+          <span className="wing-no">{item.serial}</span>
+          {item.sealed
+            ? <span className="wing-seal" aria-hidden="true" />
+            : <span className="wing-mark" aria-hidden="true" />}
+        </span>
         <span className="wing-name">{item.name}</span>
-        {item.sealed ? <span className="wing-seal" aria-hidden="true" /> : null}
+        <span className="wing-tag">{wingTag}</span>
       </button>
     );
   };

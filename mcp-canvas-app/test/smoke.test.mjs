@@ -1238,16 +1238,20 @@ async function main() {
     assert.equal(splitSerial("没编号的卡").serialNumber, null, "没有编号却硬塞了一个");
     assert.deepEqual(
       arcGeometry(1),
-      { offset: 1, distance: 1, lift: -20, rotate: 4.5, scale: 0.86 },
-      "相邻翼的上抬 / 外旋 / 缩放不对",
+      { offset: 1, distance: 1, lift: -18, rotate: 0, scale: 0.94 },
+      "相邻翼的抬升 / 0° 竖直 / 缩放不对",
     );
     assert.deepEqual(
       arcGeometry(-2),
-      { offset: -2, distance: 2, lift: -48, rotate: -9, scale: 0.82 },
+      { offset: -2, distance: 2, lift: -42, rotate: 0, scale: 0.88 },
       "第二对翼的抛物线不对",
     );
     assert.equal(arcGeometry(0).lift, 0, "正中那张不该上抬");
-    ok("合并、三范围筛选、激活卡收敛、游标到头即停、缺配对安全拦截与 U 弧几何全部按契约");
+    assert.equal(arcGeometry(0).rotate, 0, "正中那张必须 0° 正位");
+    assert.equal(arcGeometry(2).rotate, 0, "右翼必须保持竖直，不许歪斜贴纸感");
+    assert.equal(arcGeometry(-3).rotate, 0, "远翼也必须保持竖直对齐上升");
+    assert.equal(arcGeometry(3).lift, -72, "远翼抛物线抬升不对");
+    ok("合并、三范围筛选、激活卡收敛、游标到头即停、缺配对安全拦截与 0° U 弧几何全部按契约");
 
     console.log(`\n全部 ${passed} 组断言通过`);  } finally {
     await client.close().catch(() => {});

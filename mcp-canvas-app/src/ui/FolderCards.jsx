@@ -6,13 +6,20 @@ function pad(value) {
 }
 
 /**
- * 平口拇指槽藏品匣：顶边一条平口，正中挖一枚内凹 U 槽，
- * 匣内半露一张纸索引片，悬停时向上滑 8px 露出「最近一张卡号 + 标题」。
+ * 平口拇指槽藏品匣：顶边一条平口，正中挖一枚内凹 U 槽。
+ * 索引纸片插在「顶部袋口」后层：静置从 U 槽两侧探出 12px 纸角与半个标签，
+ * 悬停时整匣微抬、纸片向上抽出 14px，完整露出「NO.XX · 最近一张卡名」。
+ * 前袋（folder-front）盖住纸片下半，形成真实的前后纸袋层次。
  */
 export function FolderCard({ folder, variant = 0, copy, onOpen }) {
   const items = Array.isArray(folder.items) ? folder.items : [];
   return (
     <button type="button" className="folder-card" onClick={() => onOpen(folder)} title={folder.title}>
+      <span className="folder-slip">
+        <span className="slip-no">NO.{pad(items.length)}</span>
+        <span className="slip-title">{folder.latestCardTitle || copy.emptyFolder}</span>
+      </span>
+      <span className="folder-front" aria-hidden="true" />
       <span className="thumb-notch" aria-hidden="true" />
       <span className="folder-head">
         <span className="folder-title">{folder.title}</span>
@@ -23,18 +30,19 @@ export function FolderCard({ folder, variant = 0, copy, onOpen }) {
       <span className="folder-foot">
         <FolderGlyph variant={variant} />
       </span>
-      <span className="folder-slip">
-        <span className="slip-no">NO.{pad(items.length)}</span>
-        <span className="slip-title">{folder.latestCardTitle || copy.emptyFolder}</span>
-      </span>
     </button>
   );
 }
 
-/** 深松烟墨 SKILL 匣：暗底、极微朱砂胶囊标、暗底线稿蓝图。 */
+/** 深松烟墨 SKILL 匣：暗底、顶部对称抽纸、极微朱砂胶囊标、暗底线稿蓝图。 */
 export function SkillSlab({ copy, count, onOpen }) {
   return (
     <button type="button" className="folder-card is-slab" onClick={onOpen} title={copy.skillDrawerTitle}>
+      <span className="folder-slip is-slab">
+        <span className="slip-no">SKILL</span>
+        <span className="slip-title">{copy.skillBoxNote}</span>
+      </span>
+      <span className="folder-front" aria-hidden="true" />
       <span className="thumb-notch is-slab" aria-hidden="true" />
       <span className="slab-head">
         <span className="slab-pill">SKILL</span>

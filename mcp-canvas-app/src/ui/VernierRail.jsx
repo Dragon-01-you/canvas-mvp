@@ -39,8 +39,14 @@ export function VernierRail({ items, activeIndex, copy, onPick }) {
     if (i < count - 1 && count > 1) {
       const next = slotPercent(i + 1, count);
       const now = slotPercent(i, count);
-      for (let step = 1; step <= 3; step += 1) {
-        ticks.push({ kind: "minor", index: -1, left: now + ((next - now) * step) / 4, item: null });
+      // 长 / 中 / 短三级建筑刻度：每格 7 细分，正中一道中线，其余短线，密实但不印数字。
+      for (let step = 1; step <= 7; step += 1) {
+        ticks.push({
+          kind: step === 4 ? "mid" : "minor",
+          index: -1,
+          left: now + ((next - now) * step) / 8,
+          item: null,
+        });
       }
     }
   }
@@ -80,7 +86,7 @@ export function VernierRail({ items, activeIndex, copy, onPick }) {
         {ticks.map((tick, index) => (
           <span
             key={`${tick.kind}-${tick.kind === "key" ? tick.index : `m${index}`}`}
-            className={`vernier-tick${tick.kind === "key" ? " is-key" : ""}${tick.item && tick.item.sealed ? " is-sealed" : ""}`}
+            className={`vernier-tick${tick.kind === "key" ? " is-key" : tick.kind === "mid" ? " is-mid" : ""}${tick.item && tick.item.sealed ? " is-sealed" : ""}`}
             style={{ left: `calc(${RAIL_PAD}px + (100% - ${RAIL_PAD * 2}px) * ${tick.left / 100})` }}
           >
             {tick.kind === "key" && tick.item && tick.item.sealed

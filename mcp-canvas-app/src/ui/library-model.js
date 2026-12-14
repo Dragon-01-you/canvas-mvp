@@ -181,19 +181,23 @@ export function resolveJumpTarget(specimen) {
   };
 }
 
-/** U 弧两翼的几何：越远抬得越高、外旋越多、缩得越小；正中那张保持 0° 正位。 */
+/**
+ * U 弧两翼的几何：0° 建筑师纵版展架。
+ * 所有卡片一律竖直（rotate 恒为 0），只靠克制的抛物线抬升与阶梯缩小表现开口向上的微笑弧：
+ * 相邻翼抬 18px、缩到 0.94；第二对翼抬 42px、缩到 0.88；正中那张 0° 正位落在弧底。
+ */
 export function arcGeometry(offset) {
   const n = Number(offset) || 0;
   const distance = Math.abs(n);
   const scale = distance === 0
     ? 1
-    : Number(Math.max(0.76, 0.86 - (distance - 1) * 0.04).toFixed(2));
+    : Number(Math.max(0.76, 0.94 - (distance - 1) * 0.06).toFixed(2));
   return {
     offset: n,
     distance,
     // `|| 0` 把正中的 -0 收敛成 0：CSS 变量里不该出现 -0px。
-    lift: -(distance * 16 + n * n * 4) || 0,
-    rotate: n * 4.5 || 0,
+    lift: -(distance * 15 + n * n * 3) || 0,
+    rotate: 0,
     scale,
   };
 }
