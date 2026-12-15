@@ -16,14 +16,19 @@ function titleOf(no, name) {
 
 /**
  * 一只主题匣：按标本清单生成 items、封存数与待破数。
- * sealed 的标本会顺手配一张同名 .canvas（写进 pairedCanvasPath），
- * 配了就是双击能进画布的那一类，没配的就是纯独立卡片。
+ * 同一个 stem 只出一条：已封存的卡把同名画布写进 pairedCanvasPath，不再单列一条画布。
+ * 每条都带 status / sealed 与连续流水号，与服务端 app_list_workspace_overview 的返回体完全对齐。
  */
 function box(folderId, specs, latestTitle) {
   const items = [];
   for (const spec of specs) {
     const title = titleOf(spec.no, spec.name);
-    const base = { title, mtimeMs: hoursAgo(spec.hours) };
+    const base = {
+      title,
+      mtimeMs: hoursAgo(spec.hours),
+      serial: String(spec.no),
+      serialNumber: Number(spec.no),
+    };
     if (spec.kind === "card") {
       const cardPath = `${folderId}/${title}.card.md`;
       const canvasPath = `${folderId}/${title}.canvas`;
@@ -36,25 +41,19 @@ function box(folderId, specs, latestTitle) {
         boundary: spec.boundary,
         archivedAt: new Date(hoursAgo(spec.hours)).toISOString(),
         tags: spec.tags || [],
+        status: "sealed",
+        sealed: true,
+        draftSummary: spec.draft || "",
         pairedCanvasPath: spec.pair ? canvasPath : "",
       });
-      if (spec.pair) {
-        // 已封存的卡在同目录还留着思考画布：两边都列出来，前端按同名合并成一张标本。
-        items.push({
-          ...base,
-          kind: "canvas",
-          path: canvasPath,
-          draftSummary: spec.draft || "",
-          pairedCanvasPath: canvasPath,
-          archivedCardPath: cardPath,
-        });
-      }
     } else {
       items.push({
         ...base,
         kind: "canvas",
         path: `${folderId}/${title}.canvas`,
         draftSummary: spec.draft || "",
+        status: "draft",
+        sealed: false,
         pairedCanvasPath: `${folderId}/${title}.canvas`,
         archivedCardPath: "",
       });
@@ -64,8 +63,8 @@ function box(folderId, specs, latestTitle) {
   return {
     folderId,
     title: folderId,
-    sealedCount: items.filter((item) => item.kind === "card").length,
-    activeCount: items.filter((item) => item.kind === "canvas").length,
+    sealedCount: items.filter((item) => item.sealed === true).length,
+    activeCount: items.filter((item) => !item.sealed).length,
     latestCardTitle: latestTitle || (items.length ? items[0].title : ""),
     items,
   };

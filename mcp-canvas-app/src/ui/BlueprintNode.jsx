@@ -1,20 +1,29 @@
 ﻿import { memo, useMemo } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { SIDES } from "./canvas-model.js";
+import { useCanvasApi } from "./api.js";
+import { extractBlueprintSvg, sanitizeBlueprintSvg } from "../core/blueprint.js";
 
 const POS = { top: Position.Top, right: Position.Right, bottom: Position.Bottom, left: Position.Left };
 
-function svgOf(text) {
-  const match = String(text || "").match(/<svg[\s\S]*?<\/svg>/i);
-  return match ? match[0] : "";
-}
-
 /** 透明底矢量原理蓝图：无实底外框，纯黑（夜间象牙）线框直接印在微点阵底纸上。 */
-export const BlueprintNode = memo(function BlueprintNode({ data }) {
-  const markup = useMemo(() => svgOf(data.text), [data.text]);
+export const BlueprintNode = memo(function BlueprintNode({ id, data }) {
+  const api = useCanvasApi();
+  // 注入前先过白名单消毒：脚本、外框与事件属性在进入 DOM 之前就已剥除。
+  const markup = useMemo(
+    () => sanitizeBlueprintSvg(extractBlueprintSvg(data.text) || data.text),
+    [data.text],
+  );
 
   return (
-    <div className="blueprint-node">
+    <div
+      className="blueprint-node"
+      title="双击展开原理蓝图纸面"
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        api.openSheet(id);
+      }}
+    >
       {SIDES.map((side) => (
         <Handle key={`s-${side}`} id={`s-${side}`} type="source" position={POS[side]} isConnectable />
       ))}

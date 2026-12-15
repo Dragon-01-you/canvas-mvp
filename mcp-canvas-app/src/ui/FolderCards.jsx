@@ -1,4 +1,4 @@
-import { FolderGlyph } from "./HomeMarks.jsx";
+import { splitSerial } from "./library-model.js";
 
 /** 计数统一补两位：06 封存 · 03 待破，一眼对齐，不抖。 */
 function pad(value) {
@@ -6,13 +6,34 @@ function pad(value) {
 }
 
 /**
+ * 前袋预览条：先摆还没收口的待研条目，不够再补最近封存的卡，最多 3 行。
+ * 编号用服务端发的连续流水号，标题去掉文件名自带的旧编号，单行省略。
+ */
+function previewLinesOf(items) {
+  const list = Array.isArray(items) ? items : [];
+  const open = list.filter((item) => item && item.sealed !== true);
+  const sealed = list.filter((item) => item && item.sealed === true);
+  return [...open, ...sealed].slice(0, 3).map((item, index) => {
+    const raw = String(item.title || "").trim()
+      || String(item.path || "").split("/").pop().replace(/\.(card\.md|canvas)$/i, "");
+    return {
+      key: item.path || `preview-${index}`,
+      no: pad(item.serialNumber != null ? item.serialNumber : index + 1),
+      title: splitSerial(raw).name || raw,
+    };
+  });
+}
+
+/**
  * 平口拇指槽藏品匣：顶边一条平口，正中挖一枚内凹 U 槽。
  * 索引纸片插在「顶部袋口」后层：静置从 U 槽两侧探出 12px 纸角与半个标签，
  * 悬停时整匣微抬、纸片向上抽出 14px，完整露出「NO.XX · 最近一张卡名」。
- * 前袋（folder-front）盖住纸片下半，形成真实的前后纸袋层次。
+ * 前袋（folder-front）盖住纸片下半，形成真实的前后纸袋层次；
+ * 前袋下半透出这匣真实条目的 1–3 行预览，读得出里面装的是什么。
  */
-export function FolderCard({ folder, variant = 0, copy, onOpen }) {
+export function FolderCard({ folder, copy, onOpen }) {
   const items = Array.isArray(folder.items) ? folder.items : [];
+  const preview = previewLinesOf(items);
   return (
     <button type="button" className="folder-card" onClick={() => onOpen(folder)} title={folder.title}>
       <span className="folder-slip">
@@ -28,7 +49,18 @@ export function FolderCard({ folder, variant = 0, copy, onOpen }) {
         </span>
       </span>
       <span className="folder-foot">
-        <FolderGlyph variant={variant} />
+        {preview.length ? (
+          <span className="folder-preview">
+            {preview.map((line) => (
+              <span key={line.key} className="folder-preview-line">
+                <span className="folder-preview-no">{line.no}</span>
+                <span className="folder-preview-title">{line.title}</span>
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span className="folder-preview is-empty">{copy.emptyFolder}</span>
+        )}
       </span>
     </button>
   );

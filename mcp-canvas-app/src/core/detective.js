@@ -1,23 +1,19 @@
 /**
  * 暗线只读侦探。
- * 100% 只读：输入一张画布，输出四指标快照、红线提醒与最多 3 条带原文的追问。
+ * 100% 只读：输入一张画布，输出结构快照、红线提醒与最多 3 条带原文的追问。
  * 不写盘、不改数据，日志由服务端另行追加。
+ *
+ * 分区口径：只有画布在 meta.json 里显式写了 zoneMap 时，才统计左右区偏斜；
+ * 自由画布只跑通用结构指标（孤立卡、单卡超长、待拍板堆积、半折过浅）。
  */
 
-import { hashText, centerInside } from "./canvas-store.js";
+import { hashText, centerInside, normalizeZoneMap } from "./canvas-store.js";
+import { isBlueprintNode } from "./blueprint.js";
 
-const ZONE_LABELS = {
-  g0: "G0 导航",
-  z1: "区 1 问题与事实",
-  z2: "区 2 诊断与切口",
-  z3: "区 3 推演骨架",
-  z4: "区 4 产出与行动",
-  z5: "区 5 沉淀与批注",
-  other: "其他分组",
-  loose: "散落卡",
-};
-
-/** 从分组标题判归属：G0 或 区 1~区 5。 */
+/**
+ * 从分组标题粗判分区键。
+ * 只留给旧渲染器做折叠提示；侦探主流程不再用它套模板。
+ */
 export function zoneOfLabel(label) {
   const t = String(label || "");
   if (/G0/i.test(t)) return "g0";
@@ -25,9 +21,13 @@ export function zoneOfLabel(label) {
   return m ? `z${m[1]}` : null;
 }
 
-function groupByZone(canvasObj) {
+/** 按 zoneMap 给每个分组标分区；没给映射时一律 zone 为 null。 */
+function groupByZone(canvasObj, zoneMap) {
   const groups = (canvasObj.nodes || []).filter((n) => n.type === "group");
-  return groups.map((g) => ({ group: g, zone: zoneOfLabel(g.label) }));
+  return groups.map((g) => ({
+    group: g,
+    zone: zoneMap ? (zoneMap[g.id] || zoneMap[g.label] || null) : null,
+  }));
 }
 
 /** 找到包住该节点的最小分组（原生画布允许分组套分组）。 */
@@ -59,14 +59,20 @@ function titleOf(node) {
  * 分析画布。
  * @param {object} canvasObj 画布数据
  * @param {object} prevHashesMap 上一轮节点哈希表，用于标出本轮变过的节点
- * @param {object} metaObj 扩展元数据（版本 2）；不传或没有节点记录时只跑原有四指标
- * @returns {{snapshot: object, curHashes: object}}
+ * @param {object} metaObj 扩展元数据（版本 2）；没有 zoneMap 时只跑通用结构指标
+ * @returns {{snapshot: object, curHashes: object, questions: object[]}}
  */
 export function analyzeCanvas(canvasObj, prevHashesMap, metaObj) {
   const canvas = canvasObj && typeof canvasObj === "object" ? canvasObj : { nodes: [], edges: [] };
   const nodes = Array.isArray(canvas.nodes) ? canvas.nodes : [];
   const edges = Array.isArray(canvas.edges) ? canvas.edges : [];
-  const zones = groupByZone(canvas);
+
+  const nodesMeta = metaObj && typeof metaObj === "object" && metaObj.nodesMeta
+    && typeof metaObj.nodesMeta === "object" ? metaObj.nodesMeta : null;
+  const metaOf = (id) => (nodesMeta && nodesMeta[id] && typeof nodesMeta[id] === "object" ? nodesMeta[id] : null);
+  const zoneMap = normalizeZoneMap(metaObj && metaObj.zoneMap);
+  const hasZoneMap = Boolean(zoneMap);
+  const zones = groupByZone(canvas, zoneMap);
 
   const cards = nodes.filter((n) => n.type !== "group");
   const linked = new Set();
@@ -81,16 +87,21 @@ export function analyzeCanvas(canvasObj, prevHashesMap, metaObj) {
     const owner = owningGroup(node, zones);
     const zone = owner ? owner.zone || "other" : "loose";
     zoneOf.set(node.id, zone);
-    counts[zone] += 1;
+    if (counts[zone] !== undefined) counts[zone] += 1;
+    else counts.other += 1;
   }
 
   const total = cards.length;
   const left = counts.z1 + counts.z2;
   const right = counts.z4 + counts.z5;
   const isolatedNodes = cards.filter((n) => !linked.has(n.id));
-  const overlong = cards.filter(
-    (n) => n.type === "text" && zoneOf.get(n.id) !== "z5" && String(n.text || "").length > 300,
-  );
+  // 长 <svg> 原理图是整体蓝图，按标签粒度排除，绝不拿正文字数误报超长。
+  const overlong = cards.filter((n) => (
+    n.type === "text"
+    && !isBlueprintNode(n, metaOf(n.id))
+    && !(zoneMap && zoneOf.get(n.id) === "z5")
+    && String(n.text || "").length > 300
+  ));
 
   const curHashes = {};
   for (const node of nodes) {
@@ -104,14 +115,23 @@ export function analyzeCanvas(canvasObj, prevHashesMap, metaObj) {
     : [];
 
   const pct = (part) => (total > 0 ? Math.round((part / total) * 100) : 0);
+  const maxChars = cards.reduce((m, n) => Math.max(m, String(n.text || "").length), 0);
+  const totalChars = cards.reduce((sum, n) => sum + String(n.text || "").length, 0);
   const live = nodes.filter((n) => n.type === "group").map((n) => n.id);
   const alerts = [];
 
-  if (total > 0 && right / total > 0.6 && left / total < 0.25 && counts.z1 < 3) {
+  // 左右两半都真被 zoneMap 声明过，才有可比性：半张映射不做偏斜判定。
+  const zoneValues = zoneMap ? Object.values(zoneMap) : [];
+  const mapsLeft = zoneValues.includes("z1") || zoneValues.includes("z2");
+  const mapsRight = zoneValues.includes("z4") || zoneValues.includes("z5");
+  const mapsOutput = zoneValues.includes("z4");
+
+  if (hasZoneMap && mapsLeft && mapsRight && total > 0
+    && right / total > 0.6 && left / total < 0.25) {
     alerts.push({
       code: "A1_右半偏科",
-      title: "右半区堆料，问题区还空着",
-      detail: `右半区 ${right} 张占 ${pct(right)}%，左半区 ${left} 张占 ${pct(left)}%，区 1 只有 ${counts.z1} 张。`,
+      title: "右半区堆料，左半区还空着",
+      detail: `右半区 ${right} 张占 ${pct(right)}%，左半区 ${left} 张占 ${pct(left)}%。`,
       nodeIds: cards.filter((n) => ["z4", "z5"].includes(zoneOf.get(n.id))).map((n) => n.id),
     });
   }
@@ -135,19 +155,16 @@ export function analyzeCanvas(canvasObj, prevHashesMap, metaObj) {
     });
   }
 
-  if (left >= 5 && counts.z4 === 0) {
+  if (hasZoneMap && mapsLeft && mapsOutput && left >= 5 && counts.z4 === 0) {
     alerts.push({
       code: "A4_产出区空置",
-      title: "想了很多，产出区还是空的",
-      detail: `左半区累计 ${left} 张，区 4（产出与行动）仍是 0 张。`,
+      title: "左半区想了很多，产出位还是空的",
+      detail: `左半区累计 ${left} 张，产出与行动一侧仍是 0 张。`,
       nodeIds: cards.filter((n) => ["z1", "z2"].includes(zoneOf.get(n.id))).map((n) => n.id),
     });
   }
 
   // —— 元数据版本 2 生效后补充的两条只读提醒，只在画布真有节点记录时才跑 ——
-  const nodesMeta = metaObj && typeof metaObj === "object" && metaObj.nodesMeta
-    && typeof metaObj.nodesMeta === "object" ? metaObj.nodesMeta : null;
-  const metaOf = (id) => (nodesMeta && nodesMeta[id] && typeof nodesMeta[id] === "object" ? nodesMeta[id] : null);
   if (nodesMeta && Object.keys(nodesMeta).length) {
     const frontierCards = cards.filter((n) => metaOf(n.id)?.frontierStatus === "frontier");
     if (frontierCards.length > 3) {
@@ -175,37 +192,30 @@ export function analyzeCanvas(canvasObj, prevHashesMap, metaObj) {
     generatedAt: new Date().toISOString(),
     total,
     counts,
-    zoneLabels: ZONE_LABELS,
+    hasZoneMap,
     left,
     right,
     ratios: { left: pct(left), right: pct(right) },
     isolated: isolatedNodes.length,
     overlong: overlong.length,
-    chars: {
-      max: cards.reduce((m, n) => Math.max(m, String(n.text || "").length), 0),
-      total: cards.reduce((sum, n) => sum + String(n.text || "").length, 0),
-    },
+    chars: { max: maxChars, total: totalChars },
     metrics: [
-      { code: "A1", label: "左右配比", value: `左 ${pct(left)}% / 右 ${pct(right)}%` },
+      ...(hasZoneMap ? [{ code: "A1", label: "左右配比", value: `左 ${pct(left)}% / 右 ${pct(right)}%` }] : []),
       { code: "A2", label: "孤立卡", value: `${isolatedNodes.length} 张` },
-      { code: "A3", label: "最长单卡", value: `${snapshotCharMax(cards)} 字` },
-      { code: "A4", label: "产出区", value: `${counts.z4} 张` },
+      { code: "A3", label: "最长单卡", value: `${maxChars} 字` },
+      ...(hasZoneMap ? [{ code: "A4", label: "产出区", value: `${counts.z4} 张` }] : []),
     ],
     groupIds: live,
     alerts,
     changedIds,
-    zoneOf: Object.fromEntries(zoneOf),
+    zoneOf: hasZoneMap ? Object.fromEntries(zoneOf) : {},
   };
 
-  return { snapshot, curHashes, questions: buildQuestions(alerts, cards, zoneOf) };
+  return { snapshot, curHashes, questions: buildQuestions(alerts, cards) };
 }
 
-function snapshotCharMax(cards) {
-  return cards.reduce((m, n) => Math.max(m, String(n.text || "").length), 0);
-}
-
-/** 最多 3 条追问，每条都带画布原文摘要。 */
-function buildQuestions(alerts, cards, zoneOf) {
+/** 最多 3 条追问，每条都带画布原文摘要；措辞只陈述结构事实，不下教学口令。 */
+function buildQuestions(alerts, cards) {
   const byId = new Map(cards.map((n) => [n.id, n]));
   const out = [];
   const push = (alert, text, nodeIds) => {
@@ -223,17 +233,23 @@ function buildQuestions(alerts, cards, zoneOf) {
     if (out.length >= 3) break;
     if (alert.code === "A1_右半偏科") {
       const sample = alert.nodeIds.map((id) => byId.get(id)).find((n) => n && n.type === "text");
-      push(alert, `右半区已经很满，区 1 只有零星几张。原文「${clip(sample?.text || "", 40)}」——这轮真正要解决的问题，能不能一句话写进区 1？`, alert.nodeIds);
+      push(alert, `右半区已经 ${alert.nodeIds.length} 张，左半区还很空。原文「${clip(sample?.text || "", 40)}」——这轮真正要解决的问题，能一句话写成什么？`, alert.nodeIds);
     } else if (alert.code === "A2_孤立卡过多") {
       const sample = alert.nodeIds.map((id) => byId.get(id)).find((n) => n && n.type === "text");
-      push(alert, `有 ${alert.nodeIds.length} 张卡没接线。原文「${clip(sample?.text || "", 40)}」——它是这轮要用的证据，还是可以先收进区 5？`, alert.nodeIds);
+      push(alert, `有 ${alert.nodeIds.length} 张卡没接线。原文「${clip(sample?.text || "", 40)}」——它是这轮要用的证据，还是可以先折进抽屉？`, alert.nodeIds);
     } else if (alert.code === "A3_单卡超300字") {
       const longest = alert.nodeIds.map((id) => byId.get(id)).filter(Boolean)
         .sort((a, b) => String(b.text || "").length - String(a.text || "").length)[0];
       push(alert, `这张卡已经 ${String(longest?.text || "").length} 字，开头是「${clip(longest?.text || "", 40)}」。哪一句才是你这轮非留不可的判断？`, alert.nodeIds);
     } else if (alert.code === "A4_产出区空置") {
       const sample = alert.nodeIds.map((id) => byId.get(id)).find((n) => n && n.type === "text");
-      push(alert, `左半区已经 ${alert.nodeIds.length} 张，区 4 还是 0 张。原文「${clip(sample?.text || "", 40)}」——这周的下一步动作，落到哪张卡、谁去做？`, alert.nodeIds);
+      push(alert, `左半区已经 ${alert.nodeIds.length} 张，产出与行动一侧还是 0 张。原文「${clip(sample?.text || "", 40)}」——这周的下一步动作，落到哪张卡、谁去做？`, alert.nodeIds);
+    } else if (alert.code === "A5_前沿堆积") {
+      const sample = alert.nodeIds.map((id) => byId.get(id)).find((n) => n && n.type === "text");
+      push(alert, `当前有 ${alert.nodeIds.length} 张前沿卡同时待定。原文「${clip(sample?.text || "", 40)}」——先拍哪一张，下游才动得了？`, alert.nodeIds);
+    } else if (alert.code === "A6_抽屉过浅") {
+      const sample = alert.nodeIds.map((id) => byId.get(id)).find((n) => n && n.type === "text");
+      push(alert, `画布上的卡已经不少，大半还摊在主视野。原文「${clip(sample?.text || "", 40)}」——哪几张可以先折进抽屉？`, alert.nodeIds);
     }
   }
   return out.slice(0, 3);

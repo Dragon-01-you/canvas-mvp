@@ -32,6 +32,7 @@ export function splitSerial(title) {
  * 服务端条目 → 标本列表。
  * 同一 stem 上既有 .card.md 又有 .canvas 时合并成一张标本（卡是正身，画布是它的来处），
  * 只有 .canvas 的那种就是还在想的「待破壁」标本。
+ * 草稿卡（status: "draft"）虽然也是 .card.md，但还没收口，照样算待破壁。
  */
 export function mergeSpecimens(items) {
   const list = Array.isArray(items) ? items : [];
@@ -52,20 +53,26 @@ export function mergeSpecimens(items) {
     const source = card || canvas;
     if (!source) continue;
     const { serial, serialNumber, name } = splitSerial(source.title || box.stem);
+    // 服务端发过连续流水号就认它；没有才按标题里自带的编号。
+    const given = source.serialNumber != null && Number.isFinite(Number(source.serialNumber))
+      ? Number(source.serialNumber)
+      : serialNumber;
+    const isDraftCard = Boolean(card) && card.status === "draft";
     specimens.push({
       key: box.stem,
       path: source.path,
       canvasPath: canvas ? canvas.path : (source.pairedCanvasPath || ""),
       kind: card ? "card" : "canvas",
-      sealed: Boolean(card),
+      sealed: Boolean(card) && !isDraftCard,
+      status: card ? (isDraftCard ? "draft" : "sealed") : "draft",
       title: source.title || box.stem,
-      serial,
-      serialNumber,
+      serial: String(source.serial || "") || serial,
+      serialNumber: given,
       name: name || box.stem,
       whatSolved: (card && card.whatSolved) || "",
       howTo: (card && card.howTo) || "",
       boundary: (card && card.boundary) || "",
-      draftSummary: (canvas && canvas.draftSummary) || "",
+      draftSummary: source.draftSummary || (canvas && canvas.draftSummary) || "",
       tags: Array.isArray(source.tags) ? source.tags : [],
       archivedAt: (card && card.archivedAt) || "",
       pairedCanvasPath: canvas ? canvas.path : (source.pairedCanvasPath || ""),
@@ -81,11 +88,16 @@ export function mergeSpecimens(items) {
     return String(a.title).localeCompare(String(b.title), "zh");
   });
 
-  // 没写编号的按落位顺序补一个，保证弧面与游标读得出来。
-  return specimens.map((item, index) => ({
-    ...item,
-    serial: item.serial || pad2(index + 1),
-  }));
+  // 撞号或缺号一律重排：按落位顺序发 01..N，草稿与封存共用同一号段，同一匣里绝不出现两个 01。
+  const usedSerials = new Set();
+  let cursor = 1;
+  return specimens.map((item) => {
+    while (usedSerials.has(cursor)) cursor += 1;
+    usedSerials.add(cursor);
+    const next = cursor;
+    cursor += 1;
+    return { ...item, serialNumber: next, serial: pad2(next) };
+  });
 }
 
 function haystackOf(specimen) {

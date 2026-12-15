@@ -29,60 +29,12 @@ function useWingSpan() {
   return span;
 }
 
-/**
- * 右上角单色几何制图微插画：四套线稿轮流配，1px 细线、只认一种墨色。
- * 0 定位框 · 1 坐标偏移 · 2 流程图 · 3 网格线稿
- */
-function SpecimenPlot({ variant }) {
-  const line = {
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1,
-    vectorEffect: "non-scaling-stroke",
-    strokeLinecap: "round",
-    strokeLinejoin: "round",
-  };
-  const shapes = [
-    // 0 定位框：外框 + 内框 + 左上角十字准星
-    <>
-      <rect {...line} x="14" y="18" width="118" height="78" />
-      <rect {...line} x="40" y="38" width="66" height="38" />
-      <path {...line} d="M14 18l26 20M132 18l-26 20" strokeDasharray="2 3" />
-      <path {...line} d="M8 18h12M14 12v12" />
-    </>,
-    // 1 坐标偏移：一条轴 + 一张牌 + 偏移箭头
-    <>
-      <path {...line} d="M16 96V14M16 96h116" />
-      <path {...line} d="M52 22v62h56V22" strokeDasharray="2 3" />
-      <rect {...line} x="66" y="38" width="42" height="46" />
-      <path {...line} d="M112 30h16M128 30l-4-3M128 30l-4 3" />
-      <path {...line} d="M66 30h42" strokeDasharray="1 4" />
-    </>,
-    // 2 流程图：两个框 + 一段箭头 + 一个括号
-    <>
-      <rect {...line} x="12" y="26" width="46" height="30" />
-      <rect {...line} x="94" y="66" width="46" height="30" />
-      <path {...line} d="M58 41h22v40h14" />
-      <path {...line} d="M94 81l-6-3M94 81l-6 3" />
-      <path {...line} d="M12 68h30M12 74h18" strokeDasharray="2 3" />
-    </>,
-    // 3 网格线稿：细网格 + 一盏被圈住的格
-    <>
-      {[0, 1, 2, 3, 4].map((i) => (
-        <path key={`v${i}`} {...line} d={`M${18 + i * 24} 16v84`} strokeOpacity="0.42" />
-      ))}
-      {[0, 1, 2, 3].map((i) => (
-        <path key={`h${i}`} {...line} d={`M14 ${20 + i * 26}h112`} strokeOpacity="0.42" />
-      ))}
-      <rect {...line} x="66" y="46" width="24" height="26" />
-      <circle {...line} cx="78" cy="59" r="3" />
-    </>,
-  ];
-  return (
-    <svg viewBox="0 0 160 112" role="presentation" focusable="false">
-      <g className="spec-plot-ink">{shapes[(Number(variant) || 0) % shapes.length]}</g>
-    </svg>
-  );
+/** 来源短标：只留「文件夹名 · 文件名」，完整路径放进悬停提示；根目录下的文件只显示文件名。 */
+function originLabelOf(cardPath) {
+  const parts = String(cardPath || "").split("/").filter(Boolean);
+  const file = parts.pop() || "";
+  const folder = parts.length ? parts[parts.length - 1] : "";
+  return folder ? `${folder} · ${file}` : file;
 }
 
 /** 一格正文：平时是文字，点一下就换成原地编辑的文本框。 */
@@ -156,7 +108,6 @@ export function SpecimenDeck({
   blind,
   focused,
   editingField,
-  plotVariant,
   copy,
   onSelect,
   onToggleFocus,
@@ -201,9 +152,6 @@ export function SpecimenDeck({
       >
         <span className="wing-top">
           <span className="wing-no">{item.serial}</span>
-          {item.sealed
-            ? <span className="wing-seal" aria-hidden="true" />
-            : <span className="wing-mark" aria-hidden="true" />}
         </span>
         <span className="wing-name">{item.name}</span>
         <span className="wing-tag">{wingTag}</span>
@@ -263,10 +211,6 @@ export function SpecimenDeck({
             </button>
           </header>
 
-          <figure className="spec-plot" aria-hidden="true">
-            <SpecimenPlot variant={plotVariant} />
-          </figure>
-
           <div className="spec-lower">
             <div className="spec-pair">
               <SpecimenCell
@@ -303,7 +247,7 @@ export function SpecimenDeck({
             </div>
 
             <footer className="spec-acts">
-              <span className="spec-origin" title={card.path}>{card.path}</span>
+              <span className="spec-origin" title={card.path}>{originLabelOf(card.path)}</span>
               <button
                 type="button"
                 className="text-btn"

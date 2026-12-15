@@ -3,7 +3,8 @@
  * 只做纯数据换算，不碰 DOM、不碰磁盘。
  */
 
-import { cleanStandardCanvas, createEmptyMeta } from "../core/canvas-store.js";
+import { cleanStandardCanvas, createEmptyMeta, isStackEntry } from "../core/canvas-store.js";
+import { isBlueprintNode } from "../core/blueprint.js";
 
 export const SIDES = ["top", "right", "bottom", "left"];
 
@@ -22,24 +23,103 @@ export function targetHandleId(side) {
   return `t-${SIDES.includes(side) ? side : "left"}`;
 }
 
-/** 正文里塞了 <svg> 代码块，或元数据声明了无框矢量图，都算原理蓝图节点。 */
+/** 正文里塞了 <svg> 代码块，且元数据声明了无框矢量图，才算原理蓝图节点。 */
 export function isBlueprint(node, metaEntry) {
-  if (!node || node.type !== "text") return false;
-  if (metaEntry && metaEntry.role === "frameless-media") return true;
-  return /<svg[\s>]/i.test(String(node.text || ""));
+  return isBlueprintNode(node, metaEntry);
 }
 
 export function roleOf(metaEntry) {
   return (metaEntry && metaEntry.role) || "card";
 }
 
-/** 取正文第一行做标题：去掉 ### 与 ** 之类的标记。 */
-export function titleOf(text) {
+const ROLE_FLAGS = Object.freeze({
+  anchor: "锚点",
+  decision: "待定",
+  spine: "主干",
+  fact: "事实",
+  evidence: "证据",
+  draft: "草稿",
+});
+
+/**
+ * 卡片右上角的状态标：前沿状态优先于角色。
+ * 已否决必须压过 decision 角色的「待定」，待拍板交给卡片底部决策条表达。
+ */
+export function cardFlagOf(role, frontierStatus) {
+  if (frontierStatus === "rejected") return "已否决";
+  if (frontierStatus === "locked" || frontierStatus === "decided") return "已拍板";
+  if (frontierStatus === "blocked") return "等前置拍板";
+  if (frontierStatus === "frontier") return "";
+  return ROLE_FLAGS[role] || "";
+}
+
+/**
+ * 三档语义缩放：近景读全貌，中景只留标题加一句摘要，远景只朗读标题。
+ * 0.8 与 0.55 两个边界都归上一档，滚轮停在边界上不来回抖。
+ */
+export function zoomTierOf(zoom) {
+  const raw = Number(zoom);
+  const safe = Number.isFinite(raw) ? raw : 1;
+  if (safe >= 0.8) return "near";
+  if (safe >= 0.55) return "mid";
+  return "far";
+}
+
+/**
+ * 卡面克制色板：写的是官方 JSON Canvas 的 color 字段，界面只映射到极低饱和纸色。
+ * 第一档是无色（不写 color），其余五档在昼夜两套里都保住正文对比度 >= 4.5:1。
+ */
+export const CARD_TINTS = Object.freeze([
+  Object.freeze({ key: "none", label: "无色", value: "" }),
+  Object.freeze({ key: "paper", label: "暖纸", value: "#F3EDE4" }),
+  Object.freeze({ key: "smoke", label: "烟灰", value: "#E9E6E1" }),
+  Object.freeze({ key: "ochre", label: "淡赭", value: "#EEDFCB" }),
+  Object.freeze({ key: "moss", label: "苔灰", value: "#DFE5D9" }),
+  Object.freeze({ key: "mist", label: "雾蓝", value: "#DCE3EA" }),
+]);
+
+/** 官方 1–6 预设色号同样收拢到这套克制纸色，绝不把高饱和彩虹色泼上卡面。 */
+const PRESET_TINT = Object.freeze({
+  1: "ochre",
+  2: "moss",
+  3: "mist",
+  4: "smoke",
+  5: "paper",
+  6: "ochre",
+});
+
+/** 把任意 color 值（预设色号或十六进制）折算成色板里的档位键，认不出就当无色。 */
+export function tintKeyOf(color) {
+  const raw = String(color || "").trim();
+  if (!raw) return "none";
+  if (PRESET_TINT[raw]) return PRESET_TINT[raw];
+  const hit = CARD_TINTS.find((tint) => tint.value.toLowerCase() === raw.toLowerCase());
+  return hit ? hit.key : "none";
+}
+
+/**
+ * 标题兜底：取首条非空有效行，去掉 Markdown 标记符号，默认截到 26 字。
+ * 没有 # 标题的纯正文卡也拿得到标题，远景因此不会出现空白方块。
+ * maxChars 传 0 表示不截断，给近景整行显示用。
+ */
+export function titleOf(text, maxChars = 26) {
   const first = String(text || "")
     .split("\n")
     .map((line) => line.trim())
     .find(Boolean);
-  return String(first || "").replace(/^#+\s*/, "").replace(/\*\*/g, "");
+  const clean = String(first || "")
+    .replace(/^#+\s*/, "")
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^>\s*/, "")
+    .replace(/`/g, "")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return "";
+  const limit = Number(maxChars);
+  if (!Number.isFinite(limit) || limit <= 0) return clean;
+  const chars = Array.from(clean);
+  return chars.length > limit ? chars.slice(0, limit).join("") : clean;
 }
 
 /** 标题之外的剩余正文行。 */
@@ -50,6 +130,23 @@ export function bodyLinesOf(text) {
   return lines.slice(idx + 1).filter((line) => line.trim().length > 0);
 }
 
+/** 中景用的那句核心摘要：标题之外的首行有效正文，没有就回退空串。 */
+export function firstSummaryLineOf(text) {
+  const first = bodyLinesOf(text).map((line) => line.trim()).find(Boolean);
+  return String(first || "")
+    .replace(/^#+\s*/, "")
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^>\s*/, "")
+    .replace(/`/g, "")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** 卡面高度的上下界：下界留一行标题，上界一屏能读完，超过就交给卡内滚动。 */
+export const CARD_HEIGHT_MIN = 120;
+export const CARD_HEIGHT_MAX = 720;
+
 /** 卡片按内容自适应高度：只为编辑后的落盘尺寸兜底，不做实时重排。 */
 export function estimateHeight(text, width) {
   const cols = Math.max(8, Math.floor((Math.max(160, width) - 40) / 14));
@@ -58,7 +155,7 @@ export function estimateHeight(text, width) {
     rows += Math.max(1, Math.ceil(line.length / cols));
   }
   rows = Math.max(2, rows);
-  return Math.min(560, Math.max(120, Math.round(rows * 23 + 46)));
+  return Math.min(CARD_HEIGHT_MAX, Math.max(CARD_HEIGHT_MIN, Math.round(rows * 23 + 46)));
 }
 
 /** 极简行级差异：只标出被删掉与被新增的行，够看清改了什么。 */
@@ -116,6 +213,20 @@ export function toFlowNodes(canvas, meta) {
     titleById.set(node.id, titleOf(node.text || node.label || node.file || ""));
   }
 
+  // 牌堆共识：收起态成员收进代表卡，代表自己不被收；摊开态反过来，代表退场、成员回到台面。
+  const stacks = [];
+  for (const node of canvas.nodes || []) {
+    const entry = nodesMeta[node.id] || {};
+    if (entry.role !== "stack") continue;
+    stacks.push({
+      id: node.id,
+      title: String(entry.stackTitle || titleOf(node.text || node.label || "") || "未命名牌堆"),
+      collapsed: entry.collapsed !== false,
+      memberIds: (Array.isArray(entry.memberIds) ? entry.memberIds : []).filter((id) => id !== node.id),
+      fanLayout: entry.fanLayout === "list" ? "list" : "grid",
+    });
+  }
+
   const mapped = (canvas.nodes || []).map((node) => {
     const entry = nodesMeta[node.id] || {};
     const folded = entry.archiveTier === "half";
@@ -127,6 +238,25 @@ export function toFlowNodes(canvas, meta) {
       selected: false,
       hidden: folded,
     };
+    const color = String(node.color || "");
+    if (entry.role === "stack") {
+      const stack = stacks.find((item) => item.id === node.id);
+      return {
+        ...common,
+        type: "stack",
+        draggable: true,
+        selectable: true,
+        data: {
+          stackTitle: stack ? stack.title : "未命名牌堆",
+          memberIds: stack ? stack.memberIds : [],
+          memberTitles: (stack ? stack.memberIds : []).map((id) => titleById.get(id)).filter(Boolean),
+          collapsed: stack ? stack.collapsed : true,
+          fanLayout: stack ? stack.fanLayout : "grid",
+          locked: entry.locked === true,
+          color,
+        },
+      };
+    }
     if (node.type === "group") {
       return {
         ...common,
@@ -134,7 +264,7 @@ export function toFlowNodes(canvas, meta) {
         draggable: false,
         selectable: false,
         zIndex: 0,
-        data: { label: String(node.label || "分组"), folded },
+        data: { label: String(node.label || "分组"), folded, color },
       };
     }
     if (node.type === "file") {
@@ -147,6 +277,7 @@ export function toFlowNodes(canvas, meta) {
           caption: String(node.file || "").split("/").pop(),
           locked: entry.locked === true,
           proposal,
+          color,
         },
       };
     }
@@ -159,6 +290,7 @@ export function toFlowNodes(canvas, meta) {
           role: roleOf(entry),
           locked: entry.locked === true,
           proposal,
+          color,
         },
       };
     }
@@ -169,6 +301,7 @@ export function toFlowNodes(canvas, meta) {
         text: String(node.text || ""),
         role: roleOf(entry),
         locked: entry.locked === true,
+        heightLocked: entry.heightLocked === true,
         stale: entry.stale === true,
         frontierStatus: entry.frontierStatus || null,
         recommended: entry.recommended === true,
@@ -180,18 +313,127 @@ export function toFlowNodes(canvas, meta) {
         foldedGroupId: entry.foldedGroupId || null,
         verifiedAt: entry.verifiedAt || null,
         proposal,
+        color,
       },
     };
   });
 
   // 分组画框永远垫在卡片下面：先渲染分组，后渲染卡片。
-  return mapped.sort((a, b) => (a.type === "frame" ? 0 : 1) - (b.type === "frame" ? 0 : 1));
+  return applyStackMeta(mapped, meta).sort(
+    (a, b) => (a.type === "frame" ? 0 : 1) - (b.type === "frame" ? 0 : 1),
+  );
+}
+
+/**
+ * 牌堆收纳：按元数据算出「哪些节点被收进哪一叠」，以及哪几张叠代表卡此刻该隐身。
+ * 纯函数，只读元数据，绝不改画布上的任何坐标与尺寸。
+ * 收起态：成员一律收进最近的收起叠；摊开态：成员回到台面，代表卡退场（除非外面还套着一层收起的叠）。
+ * @returns {{collapsed: Set<string>, expanded: Set<string>, hiddenIds: Set<string>, ownerOf: Map<string, string>}}
+ */
+export function collectStackView(meta) {
+  const nodesMeta = (meta && meta.nodesMeta) || {};
+  const stackIds = Object.keys(nodesMeta).filter((id) => isStackEntry({ nodesMeta }, id));
+  const collapsed = new Set();
+  const expanded = new Set();
+  for (const id of stackIds) {
+    const entry = nodesMeta[id] || {};
+    if (entry.collapsed === false) expanded.add(id);
+    else collapsed.add(id);
+  }
+  const hiddenIds = new Set();
+  const ownerOf = new Map();
+
+  // ancestorId 为空串表示这一层本身露在台面上，成员的线要收束到它自己的代表。
+  const absorb = (containerId, stackEntry, memberTarget, depth) => {
+    if (depth > 8) return;
+    const members = (Array.isArray(stackEntry.memberIds) ? stackEntry.memberIds : [])
+      .filter((id) => id !== containerId && nodesMeta[id]);
+    for (const memberId of members) {
+      const memberEntry = nodesMeta[memberId];
+      if (memberEntry.role === "stack") {
+        if (collapsed.has(memberId)) {
+          // 叠里套着的一层也是收起的：它整张跟着外层藏起来，内部成员继续归外层。
+          hiddenIds.add(memberId);
+          ownerOf.set(memberId, memberTarget || containerId);
+          absorb(memberId, memberEntry, memberTarget || containerId, depth + 1);
+        } else {
+          // 摊开的叠套在收起叠里：只收起外层代表，摊开的成员仍在台面外。
+          absorb(memberId, memberEntry, memberTarget || containerId, depth + 1);
+        }
+        continue;
+      }
+      hiddenIds.add(memberId);
+      ownerOf.set(memberId, memberTarget || containerId);
+    }
+  };
+
+  for (const id of collapsed) absorb(id, nodesMeta[id], "", 0);
+  // 摊开的叠：代表卡退场，把位置让给摊开的成员。
+  for (const id of expanded) if (!hiddenIds.has(id)) hiddenIds.add(id);
+  return { collapsed, expanded, hiddenIds, ownerOf };
+}
+
+/** 把牌堆收纳结果套到已经转好的节点列表上：只改视图字段，不动坐标与尺寸。 */
+export function applyStackMeta(nodes, meta) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  const view = collectStackView(meta);
+  if (!view.hiddenIds.size) return list;
+  return list.map((node) => {
+    if (!view.hiddenIds.has(node.id)) return node;
+    // 已经半折收进抽屉的卡不再叠第二次：抽屉优先，免得两套收纳互相抢视线。
+    if (node.hidden) return node;
+    return { ...node, hidden: true };
+  });
+}
+
+/** 渲染层连线收束：成员与外部之间的线改挂到收起叠的代表锚点，叠内互连在收起态隐身。 */
+export function remapStackEdges(edges, meta) {
+  const list = Array.isArray(edges) ? edges : [];
+  const view = collectStackView(meta);
+  if (!view.collapsed.size) return list;
+  const remap = (id) => {
+    let cur = String(id || "");
+    const seen = new Set();
+    while (view.ownerOf.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = view.ownerOf.get(cur);
+    }
+    return cur;
+  };
+  const groupKey = (source, target) => `${source}\u0000${target}`;
+  const groups = new Map();
+  const out = list.map((edge) => {
+    const source = remap(edge.source);
+    const target = remap(edge.target);
+    const next = source === edge.source && target === edge.target ? edge : { ...edge, source, target };
+    if (source === target) {
+      // 收起态里同一个叠内部的两端连起来没有信息量：暂时隐身，拆叠或摊开后原样回来。
+      return { ...next, hidden: true, data: { ...(next.data || {}), stackCollapsed: true } };
+    }
+    const key = groupKey(source, target);
+    if (!groups.has(key)) {
+      groups.set(key, [next]);
+      return next;
+    }
+    groups.get(key).push(next);
+    return { ...next, hidden: true, data: { ...(next.data || {}), stackCollapsed: true } };
+  });
+  // 同一方向的多条线只留第一条露面，其余在渲染层并进它的计数里，原生连线一条不删。
+  for (const edge of out) {
+    if (edge.hidden) continue;
+    const merged = groups.get(groupKey(edge.source, edge.target));
+    if (!merged || !merged.length) continue;
+    const extra = merged.length - 1;
+    if (extra <= 0) continue;
+    edge.data = { ...(edge.data || {}), stackedCount: extra };
+  }
+  return out;
 }
 
 /** 画布对象 → react-flow 连线数组。 */
 export function toFlowEdges(canvas, meta) {
   const edgesMeta = (meta && meta.edgesMeta) || {};
-  return (canvas.edges || []).map((edge) => {
+  const mapped = (canvas.edges || []).map((edge) => {
     const entry = edgesMeta[edge.id] || {};
     const route = entry.route === "curve" ? "curve" : "ortho";
     return {
@@ -211,6 +453,7 @@ export function toFlowEdges(canvas, meta) {
       },
     };
   });
+  return remapStackEdges(mapped, meta);
 }
 
 /**
@@ -297,12 +540,18 @@ export function toCanvas(nodes, edges) {
       width,
       height,
     };
+    // 卡面颜色走官方 color 字段：没上色就一个键都不写，保持文件干净。
+    const color = String(node.data?.color || "");
+    if (color) base.color = color;
     if (node.type === "frame") {
       official.push({ ...base, type: "group", label: String(node.data?.label || "") });
     } else if (node.type === "media") {
       official.push({ ...base, type: "file", file: String(node.data?.file || "") });
     } else if (node.type === "blueprint") {
       official.push({ ...base, type: "text", text: String(node.data?.text || "") });
+    } else if (node.type === "stack") {
+      // 叠代表卡在盘上只是一枚书签：正文写叠标题，成员表与姿态全在 .meta.json。
+      official.push({ ...base, type: "text", text: String(node.data?.stackTitle || "未命名牌堆") });
     } else {
       official.push({ ...base, type: "text", text: String(node.data?.text || "") });
     }
@@ -323,3 +572,12 @@ export function toCanvas(nodes, edges) {
 export function emptyMeta() {
   return createEmptyMeta();
 }
+
+/** 长文阈值：超过 300 字的普通卡原地编辑换成居中纸面，卡里只留摘要。 */
+export const LONG_TEXT_LIMIT = 300;
+
+/** 卡面双击该不该摊到纸面：长文、日志代码、纸面文档与蓝图都走纸面，短卡留在原地写。 */
+export function isLongFormText(text) {
+  return String(text || "").length > LONG_TEXT_LIMIT;
+}
+

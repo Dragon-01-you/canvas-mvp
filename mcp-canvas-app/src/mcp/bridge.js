@@ -12,6 +12,25 @@ import {
 
 const CONNECT_TIMEOUT_MS = 2500;
 
+/** 需要宿主凭证的工具：所有人类写入与受控打开，外加界面人发起的批量编排。 */
+const TOKEN_TOOLS = new Set([
+  "app_save_canvas",
+  "app_save_knowledge_card",
+  "app_rollback_knowledge_card",
+  "app_import_asset",
+  "app_create_folder_topic",
+  "app_open_vault_folder",
+  "app_open_vault_file",
+  "apply_layout_ops",
+]);
+
+/** 读宿主注入的一次性凭证（只有从宿主资源加载时才存在）。 */
+function hostToken() {
+  if (typeof window === "undefined") return "";
+  const token = window.__XH_APP_TOKEN__;
+  return typeof token === "string" ? token : "";
+}
+
 function withTimeout(promise, ms, label) {
   return Promise.race([
     promise,
@@ -95,7 +114,13 @@ export function createBridge() {
     if (!bridge.isConnected || !bridge.app) {
       throw new Error(`尚未连接宿主，无法调用 ${name}`);
     }
-    const result = await bridge.app.callServerTool({ name, arguments: args || {} });
+    // 凭证由服务端注入本页面，界面代码只读不写；独立预览拿不到，写入会被服务端拒绝。
+    const payload = { ...(args || {}) };
+    if (TOKEN_TOOLS.has(name) && !payload.appToken) {
+      const token = hostToken();
+      if (token) payload.appToken = token;
+    }
+    const result = await bridge.app.callServerTool({ name, arguments: payload });
     if (result && result.isError) {
       throw new Error(textOf(result) || `${name} 返回错误`);
     }
@@ -148,9 +173,21 @@ export function createBridge() {
     async openVaultFolder(folder) {
       return callTool("app_open_vault_folder", folder ? { folder } : {});
     },
+    /** 用系统默认程序打开工作区内单个文件：PDF 与代码全文的兜底通道。 */
+    async openVaultFile(filePath) {
+      return callTool("app_open_vault_file", { filePath });
+    },
     /** 手写收口：三栏由本人填写，服务端只负责落盘与回写元数据。 */
     async saveKnowledgeCard(payload) {
       return callTool("app_save_knowledge_card", payload || {});
+    },
+    /** 草稿原地落盘：未封存的条目随手起草，允许留白，写回 <stem>.card.md（草稿态）。 */
+    async saveKnowledgeCardDraft(payload) {
+      return callTool("app_save_knowledge_card", { ...(payload || {}), status: "draft" });
+    },
+    /** 版本回退：当前主卡先归档，再以新版本号写回目标历史版的内容。 */
+    async rollbackKnowledgeCard(payload) {
+      return callTool("app_rollback_knowledge_card", payload || {});
     },
     async downloadFile(name, text, mimeType = "application/json") {
       const contents = [{

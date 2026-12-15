@@ -35,6 +35,16 @@ function pad(value) {
   return String(Math.max(0, Number(value) || 0)).padStart(2, "0");
 }
 
+/** 留空时的默认画布名：日期加时分，一匣里连着建几张也不会撞名。 */
+function defaultCanvasName() {
+  const now = new Date();
+  const mm = pad(now.getMonth() + 1);
+  const dd = pad(now.getDate());
+  const hh = pad(now.getHours());
+  const mi = pad(now.getMinutes());
+  return `新画布-${mm}${dd}-${hh}${mi}`;
+}
+
 export function LibraryPage({
   folder,
   folderNo,
@@ -54,9 +64,17 @@ export function LibraryPage({
     folderId: (folder && folder.folderId) || "",
   }));
   const [overrides, setOverrides] = useState({});
+  const [refreshed, setRefreshed] = useState(null);
   const [flash, setFlash] = useState("");
+  const [newOpen, setNewOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newBusy, setNewBusy] = useState(false);
   const flashTimer = useRef(null);
   const searchRef = useRef(null);
+
+  const folderId = (folder && folder.folderId) || "";
+  // 草稿落盘后回读总览：同一只匣用新数据，视图不重置。
+  const currentFolder = refreshed && refreshed.folderId === folderId ? refreshed.folder : folder;
 
   const flashIt = useCallback((message) => {
     setFlash(String(message || ""));
@@ -66,10 +84,39 @@ export function LibraryPage({
 
   useEffect(() => () => clearTimeout(flashTimer.current), []);
 
+  /** 第 2 页直接开画布：落进当前主题匣，建完跳第 3 页；名字留空就用日期时分。 */
+  async function submitNewCanvas() {
+    const folderId = (folder && folder.folderId) || "";
+    const name = String(newName || "").replace(/\s+/g, " ").trim() || defaultCanvasName();
+    setNewBusy(true);
+    try {
+      await onCreateCanvas({ name, title: name, dir: folderId });
+      setNewOpen(false);
+      setNewName("");
+    } catch (err) {
+      flashIt(`新建画布失败：${err && err.message ? err.message : err}`);
+    } finally {
+      setNewBusy(false);
+    }
+  }
+
+  /** 草稿落盘后把这一匣的新条目读回来：切走匣子或刷新页面都不丢。 */
+  async function refreshFolder() {
+    if (!live || !bridge || !folderId) return null;
+    try {
+      const result = await bridge.listWorkspaceOverview();
+      const found = ((result && result.folders) || []).find((item) => item.folderId === folderId);
+      if (found) setRefreshed({ folderId, folder: found });
+      return found || null;
+    } catch {
+      return null;
+    }
+  }
+
   const allSpecimens = useMemo(() => {
-    const base = mergeSpecimens(folder && Array.isArray(folder.items) ? folder.items : []);
+    const base = mergeSpecimens(currentFolder && Array.isArray(currentFolder.items) ? currentFolder.items : []);
     return base.map((item) => (overrides[item.path] ? { ...item, ...overrides[item.path] } : item));
-  }, [folder, overrides]);
+  }, [currentFolder, overrides]);
 
   const counts = useMemo(() => scopeCounts(allSpecimens), [allSpecimens]);
 
@@ -86,14 +133,15 @@ export function LibraryPage({
   useEffect(() => {
     const base = mergeSpecimens(folder && Array.isArray(folder.items) ? folder.items : []);
     setOverrides({});
+    setRefreshed(null);
     setView({
       ...EMPTY_VIEW,
-      folderId: (folder && folder.folderId) || "",
+      folderId,
       activeCardId: initialSpecimenKey(base, folder && folder.latestCardTitle),
     });
     // 只在换匣时重置一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder]);
+  }, [folderId]);
 
   // 筛选把旧卡筛掉了：立刻收敛到第一张可见卡，顺便收起编辑与盲测。
   useEffect(() => {
@@ -207,7 +255,27 @@ export function LibraryPage({
     setOverrides((prev) => ({ ...prev, [card.path]: next }));
 
     if (!card.sealed) {
-      flashIt(copy.libDraftKept);
+      // 未封存草稿：真写回磁盘 <stem>.card.md（草稿态），允许留白，切走匣子或刷新都不丢。
+      if (!live || !bridge) {
+        flashIt(copy.libDraftKept);
+        return;
+      }
+      try {
+        const saved = await bridge.saveKnowledgeCardDraft({
+          cardPath: card.kind === "card" ? card.path : undefined,
+          canvasPath: card.canvasPath || card.pairedCanvasPath || "",
+          title: card.title,
+          whatSolved: next.whatSolved,
+          howTo: next.howTo,
+          boundary: next.boundary,
+        });
+        const savedPath = String((saved && saved.cardPath) || card.path);
+        setOverrides((prev) => ({ ...prev, [card.path]: next, [savedPath]: next }));
+        flashIt(`${copy.libDraftSaved} ${savedPath}`);
+        await refreshFolder();
+      } catch (err) {
+        flashIt(`${copy.libSaveFail}${err && err.message ? err.message : err}`);
+      }
       return;
     }
     if (!live || !bridge) {
@@ -320,6 +388,18 @@ export function LibraryPage({
               </button>
             ) : null}
           </label>
+          <button
+            type="button"
+            className="text-btn primary"
+            title={copy.libNewCanvasHint}
+            aria-expanded={newOpen}
+            onClick={() => {
+              setNewOpen((open) => !open);
+              setNewName("");
+            }}
+          >
+            {copy.libNewCanvas}
+          </button>
           <span className="divider" aria-hidden="true" />
           <button
             type="button"
@@ -337,6 +417,37 @@ export function LibraryPage({
         </div>
       </header>
 
+      {newOpen ? (
+        <div className="panel lib-new" role="dialog" aria-label={copy.libNewCanvas}>
+          <div className="panel-head">
+            <span>{copy.libNewCanvas}</span>
+            <button type="button" className="icon-btn" title={copy.panelClose} aria-label={copy.panelClose} onClick={() => setNewOpen(false)}>×</button>
+          </div>
+          <p className="lib-new-note">{copy.libNewCanvasHint}</p>
+          <div className="lib-new-row">
+            <input
+              className="home-prompt-input"
+              value={newName}
+              placeholder={copy.libNewCanvasPlaceholder}
+              aria-label={copy.libNewCanvasPlaceholder}
+              spellCheck={false}
+              autoFocus
+              onChange={(event) => setNewName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  submitNewCanvas();
+                }
+                if (event.key === "Escape") setNewOpen(false);
+              }}
+            />
+            <button type="button" className="text-btn primary" disabled={newBusy} onClick={submitNewCanvas}>
+              {newBusy ? copy.newCanvasBusy : copy.libNewCanvasConfirm}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="lib-body">
         {visible.length ? (
           <SpecimenDeck
@@ -346,7 +457,6 @@ export function LibraryPage({
             blind={view.isBlindTesting}
             focused={view.focusedPreview}
             editingField={view.editingField}
-            plotVariant={activeIndex}
             copy={copy}
             onSelect={selectCard}
             onToggleFocus={() => setView((prev) => ({ ...prev, focusedPreview: !prev.focusedPreview }))}

@@ -1,4 +1,10 @@
-# Canvas MVP（独立教学与工作画布项目 · 唯一同步总设计 v1.1）
+# XH-思维稿桌（xh-draftboard）· 独立教学与工作画布项目（唯一同步总设计 v1.1）
+
+> **仓库身份**：`xh-draftboard`（XH-思维稿桌的仓库代号，代码与文档都从这里取最新版）· <https://github.com/Dragon-01-you/xh-draftboard>
+> **三层解耦入口**（换教法不必改软件）：
+> 1. **底层软件**：`mcp-canvas-app/` 只守物理安全与开放零件，不写死任何教学步骤；
+> 2. **极薄总控**：根目录 `DEFAULT-AGENT-PLAYBOOK.md`（默认智能体总控手册，`Harness`，智能体调度外壳）只定会话前检、按词匹配、模糊度路由与外部模型边界；
+> 3. **可替换方法卡**：`test-vault/skills/*.card.md`（`Method Card`，方法知识卡）每张自带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」，增删改卡片即可换教法。
 
 > **通用主题定位**：只负责个人「输入 → **处理（左聊右画总工作台）** → 输出（沉淀至 Obsidian 资产知识库）」中的**处理**环节；覆盖学习理解、商业画布、内容创作三类场景。全部核心数据存为本地开放格式，不锁死在软件私有数据库里。
 > **本周可替换演示案例**：拿「普通人遇到收费白板或爱插嘴的 AI 工具 → 理清真实需求 → 选开放底座 → 判值不值得 → 只改最痛 20% 拿回主动权」跑通全流程并拍成首条口播演示。
@@ -26,7 +32,7 @@
    - 由本地 `MCP`（模型上下文协议）服务 `mcp-canvas-app/server.mjs` 作为 `.canvas` 的唯一写者；每次写盘校验原文件修改时间戳（`mtimeMs`），若已被外部（如 Obsidian）修改则**拒绝覆盖原文件**，自动另存 `原文件名.conflict.canvas` 并在顶部显示实色提示条「检测到外部修改 · 重新加载最新画布」。
    - **元数据双轨存储**：标准节点/连线严格按 `JSON Canvas 1.0` 写入 `xxx.canvas`（零自定义扩展键）；无框模式、折线/弧线类型、轻量矢量笔迹等视觉扩展数据独立存放在同目录 `xxx.canvas.meta.json`，确保 Obsidian 打开保存都不丢失样式。
 2. **界面载体（新 `B1`：Antigravity 右侧 `MCP App` 轻量画布）**：
-   - 前端打包为自包含单文件 `dist/app.html` 挂载至右侧 `aux_pane`（`hideFloatingComposer: true`），源码强制按 4 个职责模块 + 侦探模块拆开（`canvas-store` / `layout` / `renderer` / `bridge` / `detective`），保住 `V2` 演进上限。
+   - 前端打包为自包含单文件 `dist/app.html` 挂载至右侧 `aux_pane`（`hideFloatingComposer: true`），源码按核心存储/布局/蓝图/侦探模块（`canvas-store` / `layout` / `blueprint` / `detective`）与画布视图层（`App.jsx`、`HomePage.jsx`、`LibraryPage.jsx`、`CardNode.jsx`、`StackNode.jsx`、`MediaNode.jsx`、`BlueprintNode.jsx`、`SheetModal.jsx`、`StackSheet.jsx`、`CloseoutModal.jsx`）及协议桥 `bridge.js` 解耦拆分，保住 `V2` 演进上限。
    - 本地图片与 `.md` 笔记统一走应用专用 `MCP` 工具 `app_read_vault_asset` 安全代理读取（转 `Base64` 或文本），彻底绕开沙盒 `file://` 拦截并防路径穿越。
    - 底层文件依然 100% 兼容原生 `Obsidian Canvas` 随时查看与长期沉淀。
 3. **验证顺序（先定 `Spec` → 开发与自动化初测 → 真人深度体感体验）**：
@@ -57,6 +63,8 @@
 ## 3. 项目文件地图（同步索引）
 
 - `README.md`：本文件（唯一同步总设计，含总目标锁与防嵌套红线）
+- `DEFAULT-AGENT-PLAYBOOK.md`：极薄 `Harness`（智能体调度外壳）总控手册，只定会话前检、按词匹配、模糊度路由与外部模型边界
+- `test-vault/skills/*.card.md`：可替换方法知识卡（`Method Card`），每张带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」
 - `AGENTS.md` / `GLOSSARY.md`：项目级代理规矩与领域术语表
 - `docs/adr/0001..0004`：架构决策记录（含最新 `0004-mcp-app-canvas-and-single-writer.md`）
 - `docs/spec/canvas-mvp-spec-v1.1.md`：定稿开发规格说明书（含 4 项工程补丁与验收标准）
@@ -70,7 +78,7 @@
 
 ## 4. v1.2 交互补丁（2026-12-12 落地）
 
-1. **远景可读**：`renderer.js` 把缩放同步写进 `--scale`；`.zoom-far` 下卡片标题与分区标签按 `13px / var(--scale)` 反比放大，22%–35% 全览时屏幕字号仍约 13px；左侧目录点分区改成按视口算倍率（下限 `0.62`、上限 `1.05`）左上对齐飞移。
+1. **远景可读**：`App.jsx` 与 `canvas-model.js` 把缩放同步写进 `--scale`；`.zoom-mid` / `.zoom-far` 按三档景深逐级退噪并按反比锁住可读字号，22%–35% 全览时标题与分区名仍清晰可读；左侧目录点分区改成按视口算倍率左上对齐飞移。
 2. **草稿态**：新建卡片与无框标题先只进编辑弹窗，点「保存」才写入画布与历史；取消、关闭、点遮罩、按 `Esc` 全部零残留。
 3. **端口连线**：非分组卡片四边中点各一枚 `8px` 端口，悬停淡入，按住拖出实时虚线预览，落到另一张卡即按当前线路类型建边；连线模式起点卡加 `.link-source` 橙描边。
 4. **分组防误捞**：顶部 `.group-header` 拖拽条带框内卡片一起走；框边与角落只挪框本身；右下角 `.group-resize` 改宽高；双击标题条才改名。新建分组改为鼠标拖出矩形（最小 `200×140`）。

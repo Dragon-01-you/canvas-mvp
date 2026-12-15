@@ -1,5 +1,5 @@
 /**
- * 玄关用到的矢量标：正式几何 XH 标、4 枚 1px 单色通道图标、匣底几何微图。
+ * 玄关用到的矢量标：正式几何 XH 标、4 枚 1px 单色通道图标。
  * 一律 fill="currentColor" 或 1px 描边 currentColor，随日夜色阶同步。
  */
 
@@ -132,46 +132,5 @@ export function ChannelRow() {
         </button>
       ))}
     </div>
-  );
-}
-
-/** 匣底 1px 单色细线几何微图：盒模型 / 知识图 / 树形分支，按匣轮换。 */
-export function FolderGlyph({ variant = 0 }) {
-  if (variant === 1) {
-    return (
-      <svg className="folder-glyph" viewBox="0 0 160 34" aria-hidden="true">
-        <g {...STROKE}>
-          <path d="M80 6v8M80 14 30 28M80 14l50 14" />
-          <rect x="4" y="24" width="16" height="9" />
-          <rect x="140" y="24" width="16" height="9" />
-          <circle cx="80" cy="6" r="2.6" />
-          <circle cx="80" cy="14" r="1.8" />
-        </g>
-      </svg>
-    );
-  }
-  if (variant === 2) {
-    return (
-      <svg className="folder-glyph" viewBox="0 0 160 34" aria-hidden="true">
-        <g {...STROKE}>
-          <rect x="8" y="5" width="22" height="10" />
-          <rect x="52" y="5" width="22" height="10" />
-          <rect x="8" y="22" width="22" height="9" />
-          <rect x="52" y="22" width="22" height="9" />
-          <path d="M30 10h22M30 10v16M52 26H30M74 10h20v21h40M74 26h60" />
-          <rect x="128" y="24" width="24" height="9" />
-        </g>
-      </svg>
-    );
-  }
-  return (
-    <svg className="folder-glyph" viewBox="0 0 160 34" aria-hidden="true">
-      <g {...STROKE}>
-        <rect x="8" y="4" width="144" height="26" />
-        <rect x="24" y="12" width="112" height="10" />
-        <path d="M8 4l10 8M152 4l-10 8M8 30l10-8M152 30l-10-8" />
-        <path d="M40 17h80" strokeDasharray="2 4" />
-      </g>
-    </svg>
   );
 }

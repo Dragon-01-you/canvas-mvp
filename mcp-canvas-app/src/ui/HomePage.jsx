@@ -22,6 +22,7 @@ export function HomePage({
   onLang,
   onOpenLibrary,
   onCreateFolder,
+  onCreateCanvas,
 }) {
   const copy = copyOf(lang);
 
@@ -37,6 +38,9 @@ export function HomePage({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState("");
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const [canvasDraft, setCanvasDraft] = useState("");
+  const [canvasBusy, setCanvasBusy] = useState(false);
 
   const searchRef = useRef(null);
   const flashTimer = useRef(null);
@@ -71,11 +75,6 @@ export function HomePage({
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
-
-  // 第一次进玄关、本机还没有名牌：直接请人签个名，但不拦路。
-  useEffect(() => {
-    if (!readProfile()) setShowSign(true);
-  }, []);
 
   // ⌘K / Ctrl+K 聚焦检索：老的画布快捷键不受影响，这里只管检索框。
   useEffect(() => {
@@ -161,6 +160,25 @@ export function HomePage({
     setOpenSkill((current) => (current === (skill.id || skill.path) ? "" : (skill.id || skill.path)));
   }
 
+  /** 顶栏直接开画布：名字当题目，落一张单锚点画布并直达第 3 页。 */
+  async function submitCanvas() {
+    const name = String(canvasDraft || "").replace(/\s+/g, " ").trim();
+    if (!name) {
+      flashIt(copy.newCanvasPlaceholder);
+      return;
+    }
+    setCanvasBusy(true);
+    try {
+      await onCreateCanvas(name);
+      setCanvasOpen(false);
+      setCanvasDraft("");
+    } catch (err) {
+      flashIt(`开画布失败：${err && err.message ? err.message : err}`);
+    } finally {
+      setCanvasBusy(false);
+    }
+  }
+
   return (
     <div className="home" role="main">
       <div className="stage-grain home-grain" aria-hidden="true" />
@@ -177,6 +195,18 @@ export function HomePage({
           <span className="divider" aria-hidden="true" />
           <button
             type="button"
+            className="text-btn primary"
+            title={copy.newCanvasHint}
+            aria-expanded={canvasOpen}
+            onClick={() => {
+              setCanvasOpen((open) => !open);
+              setCanvasDraft("");
+            }}
+          >
+            {copy.newCanvas}
+          </button>
+          <button
+            type="button"
             className="text-btn"
             title={lang === "en" ? "切回中文" : "Switch to English"}
             onClick={() => onLang(lang === "en" ? "zh" : "en")}
@@ -190,6 +220,37 @@ export function HomePage({
           </button>
         </div>
       </header>
+
+      {canvasOpen ? (
+        <div className="panel home-prompt" role="dialog" aria-label={copy.newCanvas}>
+          <div className="panel-head">
+            <span>{copy.newCanvas}</span>
+            <button type="button" className="icon-btn" title={copy.panelClose} aria-label={copy.panelClose} onClick={() => setCanvasOpen(false)}>×</button>
+          </div>
+          <p className="home-prompt-note">{copy.newCanvasHint}</p>
+          <div className="home-prompt-row">
+            <input
+              className="home-prompt-input"
+              value={canvasDraft}
+              placeholder={copy.newCanvasPlaceholder}
+              aria-label={copy.newCanvas}
+              spellCheck={false}
+              autoFocus
+              onChange={(event) => setCanvasDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  submitCanvas();
+                }
+                if (event.key === "Escape") setCanvasOpen(false);
+              }}
+            />
+            <button type="button" className="text-btn primary" disabled={canvasBusy} onClick={submitCanvas}>
+              {canvasBusy ? copy.newCanvasBusy : copy.newCanvasConfirm}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="home-split">
         <section className="home-left">
@@ -219,7 +280,15 @@ export function HomePage({
                 )}
                 <span className="seal" aria-hidden="true">芯</span>
               </h1>
-              <button type="button" className="resign" onClick={() => setShowSign(true)}>{copy.resign}</button>
+              <button
+                type="button"
+                className="resign"
+                title={profile ? copy.resignHint : copy.signPending}
+                onClick={() => setShowSign(true)}
+              >
+                {copy.resign}
+              </button>
+              {profile ? null : <span className="resign-note">{copy.signPending}</span>}
             </div>
 
             <p className="home-sub">{copy.sub1}</p>
@@ -261,7 +330,6 @@ export function HomePage({
                   <FolderCard
                     key={slot.folder.folderId || slot.folder.title}
                     folder={slot.folder}
-                    variant={index % 3}
                     copy={copy}
                     onOpen={(picked) => onOpenLibrary(picked, pageIndex * PER_PAGE + index + 1)}
                   />
