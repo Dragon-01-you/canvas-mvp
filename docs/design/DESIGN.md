@@ -121,12 +121,12 @@
 
 ---
 
-## 3. 原站一手实证参考图索引（用于开发期间逐像素校对）
+## 3. 原站实证参考清单（开发期间逐像素校对维度）
 
-| 组件对标 | 本机可查一手参考截图 |
+| 组件对标 | 实测对照来源（原站真实渲染特征） |
 | :--- | :--- |
-| 卡片弧面 & 底层网格清晰 + 单卡翻出虚化 | [belief-resting.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/c7105456-9739-402c-81f9-dcee26b48558/browser_sandbox/screenshots/step_9_shot_1_belief-full-resting.png) / [belief-flipped.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/c7105456-9739-402c-81f9-dcee26b48558/browser_sandbox/screenshots/step_11_shot_1_belief-full-flipped-settled.png) |
-| 真实圆柱书脊光影 & 横叠堆砌 (`Pile`) | [vinyl-hover.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/c7105456-9739-402c-81f9-dcee26b48558/browser_sandbox/screenshots/step_20_shot_1_vinyl-shelf-hover.png) / [vinyl-pile.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/c7105456-9739-402c-81f9-dcee26b48558/browser_sandbox/screenshots/step_20_shot_3_vinyl-pile.png) |
-| 双层磨砂玻璃文件夹与内高光 | [glass-folder.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/c7105456-9739-402c-81f9-dcee26b48558/browser_sandbox/screenshots/step_28_shot_1_glass-folder-myfiles-open.png) |
-| 玻璃搜索默认安静态 | [glass-search.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/c7105456-9739-402c-81f9-dcee26b48558/browser_sandbox/screenshots/step_32_shot_1_glass-search-resting.png) |
-| Jhey 首页签名 + 贴纸白边模切光泽 | [jhey-home.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/164399dc-4628-463a-b0db-01447145c8e7/browser_sandbox/screenshots/step_7.png) / [sticker-book.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/164399dc-4628-463a-b0db-01447145c8e7/browser_sandbox/screenshots/step_26.png) / [holo-peel.png](file:///C:/Users/ASUS/.gemini/antigravity/brain/164399dc-4628-463a-b0db-01447145c8e7/browser_sandbox/screenshots/step_37_shot_1_peel_webgl.png) |
+| 卡片弧面 & 底层网格清晰 + 单卡翻出虚化 | `ui.byunie.com` `belief-card-deck`（静置态 / 翻展态） |
+| 真实圆柱书脊光影 & 横叠堆砌 (`Pile`) | `ui.byunie.com` `deadwax-vinyl-shelf`（悬停态 / 平叠态） |
+| 双层磨砂玻璃文件夹与内高光 | `ui.byunie.com` `glass-folder`（开袋态） |
+| 玻璃搜索默认安静态 | `ui.byunie.com` `glass-search`（静置态） |
+| 手写签名 + 贴纸白边模切光泽 | `jhey.dev` 首页签名与 `sticker-book` 原型 |
