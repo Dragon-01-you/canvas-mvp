@@ -1,0 +1,74 @@
+{
+  "version": 2,
+  "permissionMode": "smart_guard",
+  "nodesMeta": {
+    "b_overview": {
+      "role": "frameless-media",
+      "archiveTier": "open"
+    },
+    "b_case": {
+      "role": "frameless-media",
+      "archiveTier": "open"
+    },
+    "b_rewrite": {
+      "role": "frameless-media",
+      "archiveTier": "open"
+    },
+    "b_checklist": {
+      "role": "frameless-media",
+      "archiveTier": "open"
+    },
+    "c_route": {
+      "role": "anchor",
+      "archiveTier": "open"
+    },
+    "c_definition": {
+      "archiveTier": "open"
+    },
+    "c_boundary": {
+      "archiveTier": "open"
+    },
+    "frame_guide": {
+      "archiveTier": "open"
+    },
+    "card_formula": {
+      "role": "spine",
+      "archiveTier": "open"
+    },
+    "card_sample": {
+      "role": "card",
+      "archiveTier": "open"
+    },
+    "card_decision": {
+      "role": "decision",
+      "archiveTier": "open",
+      "frontierStatus": "frontier",
+      "cost": "约 15 分钟"
+    }
+  },
+  "edgesMeta": {
+    "e_overview_case": {
+      "route": "curve",
+      "semantic": "derive",
+      "strength": "solid"
+    },
+    "e_case_rewrite": {
+      "route": "curve",
+      "semantic": "derive",
+      "strength": "solid"
+    },
+    "e_rewrite_check": {
+      "route": "curve",
+      "semantic": "derive",
+      "strength": "solid"
+    },
+    "e_check_decision": {
+      "route": "curve",
+      "semantic": "derive",
+      "strength": "solid"
+    }
+  },
+  "proposals": [],
+  "pendingOps": [],
+  "annotations": []
+}

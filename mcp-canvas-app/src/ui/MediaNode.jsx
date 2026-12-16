@@ -1,4 +1,4 @@
-﻿import { memo, useEffect, useState } from "react";
+﻿import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Handle, Position } from "@xyflow/react";
 import { SIDES } from "./canvas-model.js";
