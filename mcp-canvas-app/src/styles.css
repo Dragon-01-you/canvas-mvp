@@ -1306,6 +1306,35 @@ html[data-theme="dark"] {
 }
 .conflict-bar button:hover { background: var(--orange); color: var(--on-orange); }
 
+/* —— 问 AI 浮条：选中一张卡，只把这张卡作为指针发出去 —— */
+.ask-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 66px;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: var(--overlay);
+  box-shadow: var(--shadow-float);
+}
+.ask-bar-title {
+  flex: none;
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.ask-bar-input { flex: 1 1 auto; min-width: 0; }
+.ask-bar .text-btn { flex: none; font-size: 11.5px; padding: 3px 9px; }
+
 /* —— 吐司 —— */
 .toast {
   position: fixed;

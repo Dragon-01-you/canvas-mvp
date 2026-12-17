@@ -53,6 +53,7 @@ import { Dock } from "./Dock.jsx";
 import { FileMenu } from "./FileMenu.jsx";
 import { DetectivePop } from "./DetectivePop.jsx";
 import { DraftDrawer } from "./DraftDrawer.jsx";
+import { AskAiBar } from "./AskAiBar.jsx";
 import { CloseoutModal } from "./CloseoutModal.jsx";
 import { PERMISSION_LABEL } from "./labels.js";
 import { copyOf } from "./home-copy.js";
@@ -339,6 +340,9 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   const [showDrawer, setShowDrawer] = useState(false);
   const [drawerQuery, setDrawerQuery] = useState("");
   const [spotlightId, setSpotlightId] = useState("");
+  // 问 AI 的指针：只记 nodeId 与标题，正文由桥按 id 取，避免把整张画布塞进提示词。
+  const [askFor, setAskFor] = useState(null);
+  const [asking, setAsking] = useState(false);
   const [showCloseout, setShowCloseout] = useState(false);
   const [pairedCard, setPairedCard] = useState(null);
   const [narrow, setNarrow] = useState(() => (
@@ -1820,6 +1824,86 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
+  /** 打开问 AI 浮条：优先用传进来的卡，其次用当前唯一选中的卡。 */
+  function openAskAi(nodeId) {
+    const picked = nodeId
+      || (nodesRef.current.find((node) => node.selected && node.type !== "frame") || {}).id;
+    const node = picked ? nodesRef.current.find((item) => item.id === picked) : null;
+    if (!node || node.type === "frame") {
+      notify("先选中一张卡，再问 AI");
+      return;
+    }
+    setAskFor({
+      nodeId: node.id,
+      nodeTitle: titleOf(node.data?.text || node.data?.label || node.data?.file || "") || "空白卡",
+    });
+  }
+
+  /** 回答落卡：源卡右侧放一张草稿卡，正文=问题标题+回答，走同一套 nodesMeta 与写盘路径。 */
+  function landAnswerCard(sourceId, question, answer, modelLabel) {
+    const src = nodesRef.current.find((node) => node.id === sourceId);
+    const srcWidth = Number(src?.width || src?.style?.width) || 320;
+    const x = src ? snap8(src.position.x + srcWidth + 72) : 160;
+    const y = src ? snap8(src.position.y) : 160;
+    const heading = String(question).replace(/\s+/g, " ").trim().slice(0, 60);
+    const footer = src ? `\n\n> 来自「${titleOf(src.data?.text || src.data?.label || "") || "空白卡"}」` : "";
+    const id = newId();
+    pushHistory();
+    setNodes((prev) => [
+      ...prev.map((node) => (node.selected ? { ...node, selected: false } : node)),
+      {
+        id,
+        type: "card",
+        position: { x, y },
+        style: { width: 380, height: 240 },
+        selected: true,
+        data: { text: `### ${heading}\n\n${answer}${footer}`, role: "draft", locked: false, proposal: null },
+      },
+    ]);
+    setMeta((prev) => ({
+      ...prev,
+      nodesMeta: {
+        ...prev.nodesMeta,
+        [id]: { role: "draft", archiveTier: "open", locked: false, origin: { kind: "ai", ref: sourceId } },
+      },
+    }));
+    markDirty();
+    setTimeout(() => {
+      fitRef.current?.fitView({ nodes: [{ id: sourceId }, { id }], duration: 360, padding: 1.4, maxZoom: 1 });
+      syncZoomFromFlow();
+    }, 80);
+    notify(`回答已落成右侧草稿卡（${modelLabel}${modeRef.current === "live" ? "，已写盘" : "，独立预览不写盘"}）`);
+  }
+
+  async function submitAskAi(question) {
+    if (!askFor || asking) return;
+    const text = String(question || "").trim();
+    if (!text) return;
+    const target = nodesRef.current.find((node) => node.id === askFor.nodeId);
+    const nodeText = String(target?.data?.text || target?.data?.label || "");
+    setAsking(true);
+    try {
+      const reply = await bridge.askAi({
+        nodeId: askFor.nodeId,
+        nodeTitle: askFor.nodeTitle,
+        question: text,
+        canvasPath: docRef.current.canvasPath,
+      });
+      if (!reply || !reply.answer) {
+        // 真宿主里没有本地桥：退回原来的「发消息给宿主」通道，绝不假装有回答。
+        const sent = await bridge.askAiAboutSelection(`${nodeText}\n\n问题：${text}`);
+        notify(sent ? "已把这张卡与问题发给宿主 AI" : "当前环境没有接上 AI 通道");
+        return;
+      }
+      landAnswerCard(askFor.nodeId, text, reply.answer, reply.model || "本地回答");
+      setAskFor(null);
+    } catch (err) {
+      notify(`问 AI 失败：${err && err.message ? err.message : err}`);
+    } finally {
+      setAsking(false);
+    }
+  }
+
   async function submitCloseout(payload) {
     const canvasPath = docRef.current.canvasPath;
     if (modeRef.current === "live") {
@@ -3012,7 +3096,18 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
         onRedo={redo}
         detectiveOpen={showDetective}
         onToggleDetective={() => setShowDetective((open) => !open)}
+        onAskAi={() => openAskAi()}
       />
+
+      {askFor ? (
+        <AskAiBar
+          key={askFor.nodeId}
+          nodeTitle={askFor.nodeTitle}
+          busy={asking}
+          onAsk={submitAskAi}
+          onClose={() => setAskFor(null)}
+        />
+      ) : null}
 
       {showFiles ? (
         <FileMenu
@@ -3190,6 +3285,14 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
 
           {ctxMenu.mode === "card" ? (
             <>
+              <button
+                type="button"
+                className="ctx-item"
+                onClick={() => { const id = ctxMenu.nodeId; setCtxMenu(null); openAskAi(id); }}
+              >
+                问 AI 这张卡
+                <small>只发 id、标题与你的问题，回答落成右侧草稿卡</small>
+              </button>
               <button
                 type="button"
                 className="ctx-item"

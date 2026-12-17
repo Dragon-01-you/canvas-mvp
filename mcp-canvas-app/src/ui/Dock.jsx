@@ -14,6 +14,7 @@ const ICONS = {
   fit: <Icon><path d="M3.4 6.6V3.6h3M14.6 6.6V3.6h-3M3.4 11.4v3h3M14.6 11.4v3h-3" /></Icon>,
   undo: <Icon><path d="M6.6 6.4H3.4V3.2" /><path d="M3.6 6.2A6 6 0 1 1 4 12.6" /></Icon>,
   redo: <Icon><path d="M11.4 6.4h3.2V3.2" /><path d="M14.4 6.2A6 6 0 1 0 14 12.6" /></Icon>,
+  ask: <Icon><path d="M9 3.2v3.4M9 11.4v3.4M3.2 9h3.4M11.4 9h3.4M5.1 5.1l2 2M10.9 10.9l2 2M12.9 5.1l-2 2M7.1 10.9l-2 2" /></Icon>,
 };
 
 export function Dock({
@@ -30,6 +31,7 @@ export function Dock({
   onRedo,
   detectiveOpen,
   onToggleDetective,
+  onAskAi,
 }) {
   return (
     <div className="dock" role="toolbar" aria-label="画布工具">
@@ -48,6 +50,10 @@ export function Dock({
       </button>
       <button type="button" className="dock-btn" title="全览适应" aria-label="全览" onClick={onFit}>
         {ICONS.fit}
+      </button>
+      <span className="dock-sep" aria-hidden="true" />
+      <button type="button" className="dock-btn" title="问 AI：把当前选中的这张卡作为指针发出去" aria-label="问 AI" onClick={onAskAi}>
+        {ICONS.ask}
       </button>
       <span className="dock-sep" aria-hidden="true" />
       <button type="button" className="dock-zoom" title="缩放百分比，点一下回到 100%" onClick={onResetZoom}>

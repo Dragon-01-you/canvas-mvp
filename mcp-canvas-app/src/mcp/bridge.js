@@ -31,6 +31,20 @@ function hostToken() {
   return typeof token === "string" ? token : "";
 }
 
+/**
+ * 独立浏览器模式的 HTTP 端点：只有 standalone-server.mjs 托管页面时才注入。
+ * file:// 直接打开或静态托管没有这段标记，仍走原来的只读降级。
+ */
+function standaloneEndpoints() {
+  if (typeof window === "undefined") return null;
+  const cfg = window.__XH_STANDALONE__;
+  if (!cfg || typeof cfg !== "object" || !cfg.toolEndpoint) return null;
+  return {
+    toolEndpoint: String(cfg.toolEndpoint),
+    aiEndpoint: cfg.aiEndpoint ? String(cfg.aiEndpoint) : "",
+  };
+}
+
 function withTimeout(promise, ms, label) {
   return Promise.race([
     promise,
@@ -52,6 +66,8 @@ export function createBridge() {
     app: null,
     isConnected: false,
     standalone: false,
+    httpMode: false,
+    endpoints: null,
     capabilities: {},
     onToolInput: null,
     onToolResult: null,
@@ -87,6 +103,17 @@ export function createBridge() {
     };
     app.onhostcontextchanged = (ctx) => applyContext(ctx);
 
+    // 浏览器独立模式：本地 HTTP 桥就是「宿主」，工具与写盘能力与宿主内一致。
+    const endpoints = standaloneEndpoints();
+    if (endpoints) {
+      bridge.standalone = true;
+      bridge.httpMode = true;
+      bridge.endpoints = endpoints;
+      bridge.isConnected = true;
+      notify("独立浏览器模式：已接上本地 HTTP 桥，读写走工作区文件");
+      return true;
+    }
+
     const inFrame = typeof window !== "undefined" && window.parent && window.parent !== window;
     if (!inFrame) {
       bridge.standalone = true;
@@ -119,6 +146,24 @@ export function createBridge() {
     if (TOKEN_TOOLS.has(name) && !payload.appToken) {
       const token = hostToken();
       if (token) payload.appToken = token;
+    }
+    if (bridge.httpMode) {
+      // 独立浏览器模式：同一份入参换个传输层，服务端校验与冲突守卫原样生效。
+      const res = await fetch(bridge.endpoints.toolEndpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, arguments: payload }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.isError) {
+        throw new Error(data.error || data.text || `${name} 调用失败（HTTP ${res.status}）`);
+      }
+      if (data.structuredContent) return data.structuredContent;
+      try {
+        return JSON.parse(data.text || "");
+      } catch {
+        return { text: data.text || "" };
+      }
     }
     const result = await bridge.app.callServerTool({ name, arguments: payload });
     if (result && result.isError) {
@@ -233,6 +278,21 @@ export function createBridge() {
         content: [{ type: "text", text: promptText }],
       });
       return !(result && result.isError);
+    },
+    /**
+     * 独立浏览器模式专用：只发指针（nodeId / nodeTitle / question），正文由本地桥按 id 取。
+     * 真宿主里没有这个通道，返回 null，由调用方退回 sendMessage。
+     */
+    async askAi(payload) {
+      if (!bridge.httpMode || !bridge.endpoints.aiEndpoint) return null;
+      const res = await fetch(bridge.endpoints.aiEndpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `问 AI 失败（HTTP ${res.status}）`);
+      return data;
     },
   });
 }

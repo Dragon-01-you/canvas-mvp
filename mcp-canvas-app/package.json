@@ -6,7 +6,8 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test/smoke.test.mjs"
+    "test": "node test/smoke.test.mjs",
+    "standalone": "node standalone-server.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",
