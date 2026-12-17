@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "permissionMode": "smart_guard",
+  "nodesMeta": {
+    "48e9a9c351d0236b": {
+      "role": "card"
+    },
+    "19bd60103e9d13c7": {
+      "role": "card"
+    },
+    "15655db52da2359e": {
+      "role": "card"
+    }
+  },
+  "edgesMeta": {},
+  "proposals": [],
+  "pendingOps": [],
+  "annotations": []
+}

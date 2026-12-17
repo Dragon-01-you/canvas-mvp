@@ -2446,7 +2446,9 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       setTimeout(async () => {
         if (bootLoadedRef.current) return;
         try {
-          const result = await bridge.loadCanvas();
+          // ?canvas= 只给独立桥预览指定画布用：带不上就退回默认画布。
+          const wanted = new URLSearchParams(location.search).get("canvas") || undefined;
+          const result = await bridge.loadCanvas(wanted);
           bootLoadedRef.current = true;
           applyLoad(result);
         } catch (err) {
