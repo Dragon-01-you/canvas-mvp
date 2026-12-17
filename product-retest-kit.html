@@ -1,0 +1,1493 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>产品重测包 · 画布 + Agent vs 直接用 Agent</title>
+<style>
+:root{
+  --paper:#F2F0E5; --card:#FFFCF0; --card2:#F7F4E8; --ink:#100F0F; --ink2:#3C3A36;
+  --muted:#6F6E69; --faint:#8C8A82; --line:#E0DDD0; --line2:#CFCBBC;
+  --accent:#BC5215; --accent-soft:#F3E2D2; --red:#AF3029; --red-soft:#F5DFDC;
+  --green:#4F6B32; --green-soft:#E4EBD8; --blue:#395A72; --blue-soft:#DFE8ED;
+  --mono:"JetBrains Mono","Cascadia Mono",ui-monospace,SFMono-Regular,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);max-width:1340px;margin:0 auto}
+.side{position:sticky;top:0;height:100vh;padding:30px 18px 24px;border-right:1px solid var(--line);background:rgba(242,240,229,.94);backdrop-filter:blur(10px);overflow:auto}
+.brand{font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:var(--accent);margin-bottom:10px}
+.side h2{font-size:16px;line-height:1.45;margin:0 0 6px;font-weight:700}
+.side .sub{font-size:12px;color:var(--muted);margin-bottom:22px}
+.side nav{display:flex;flex-direction:column;gap:2px}
+.side nav a{display:flex;gap:9px;align-items:baseline;padding:6px 8px;border-radius:6px;color:var(--ink2);font-size:13px;line-height:1.4}
+.side nav a span{font-family:var(--mono);font-size:10px;color:var(--faint);min-width:18px}
+.side nav a:hover{background:var(--card2);text-decoration:none}
+.side nav a.active{background:var(--accent-soft);color:var(--ink);font-weight:600}
+.side nav a.active span{color:var(--accent)}
+.side .meta{margin-top:24px;padding-top:16px;border-top:1px solid var(--line);font-size:11px;color:var(--faint);line-height:1.7}
+main{min-width:0;padding:0 56px 100px}
+.hero{padding:64px 0 34px;border-bottom:1px solid var(--line)}
+.eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.12em;color:var(--accent);text-transform:uppercase;margin-bottom:16px}
+h1{font-size:38px;line-height:1.25;margin:0 0 18px;letter-spacing:-.02em;font-weight:750;max-width:900px}
+.lead{font-size:17px;line-height:1.8;color:var(--ink2);max-width:820px;margin:0 0 26px}
+.hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:28px 0 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 15px}
+.stat b{display:block;font-family:var(--mono);font-size:22px;line-height:1.2;color:var(--accent)}
+.stat span{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+.verdict{margin:30px 0 0;padding:18px 20px;border-left:3px solid var(--accent);background:var(--card);border-radius:0 10px 10px 0}
+.verdict strong{color:var(--accent)}
+section{padding:46px 0 8px;border-bottom:1px solid var(--line)}
+section:last-of-type{border-bottom:0}
+.sec-head{display:flex;align-items:baseline;gap:12px;margin-bottom:8px}
+.sec-num{font-family:var(--mono);font-size:12px;color:var(--accent);letter-spacing:.08em}
+h2.sec-title{font-size:26px;line-height:1.35;margin:0;letter-spacing:-.01em;font-weight:720}
+.sec-sub{color:var(--muted);font-size:14px;margin:4px 0 24px;max-width:860px}
+h3{font-size:18px;line-height:1.45;margin:30px 0 10px;font-weight:680}
+h4{font-size:14px;margin:20px 0 6px;font-weight:680}
+p{margin:8px 0 12px}
+.small{font-size:12.5px;color:var(--muted)}
+.tiny{font-size:11px;color:var(--faint)}
+.mono{font-family:var(--mono)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 18px 16px}
+.card h3,.card h4{margin-top:0}
+.card.tinted{background:var(--card2)}
+.card.accent{border-color:#E3B896;background:#FCF3E8}
+.card.red{border-color:#E3B9B4;background:#FBF0EE}
+.card.green{border-color:#C9D6B4;background:#F4F7EC}
+.tag{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.04em;padding:2px 7px;border-radius:999px;background:var(--card2);color:var(--muted);border:1px solid var(--line);vertical-align:middle}
+.tag.hot{background:var(--accent-soft);color:var(--accent);border-color:#E3B896}
+.tag.red{background:var(--red-soft);color:var(--red);border-color:#E3B9B4}
+.tag.green{background:var(--green-soft);color:var(--green);border-color:#C9D6B4}
+ul,ol{margin:8px 0 12px;padding-left:22px}
+li{margin:4px 0}
+.check{list-style:none;padding-left:0}
+.check li{position:relative;padding-left:24px}
+.check li:before{content:"";position:absolute;left:2px;top:6px;width:12px;height:12px;border:1.5px solid var(--line2);border-radius:3px;background:var(--card)}
+table{width:100%;border-collapse:collapse;margin:12px 0 16px;font-size:13px;line-height:1.6;background:var(--card)}
+th,td{border:1px solid var(--line);padding:9px 10px;vertical-align:top;text-align:left}
+th{background:var(--card2);font-weight:650;color:var(--ink2);font-size:12.5px}
+td.mono,th.mono{font-family:var(--mono);font-size:11.5px}
+tr:nth-child(even) td{background:#FDFBF2}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:14px 0}
+.table-wrap table{border:0;margin:0}
+.table-wrap th:first-child,.table-wrap td:first-child{border-left:0}
+.table-wrap th:last-child,.table-wrap td:last-child{border-right:0}
+.table-wrap tr:last-child td{border-bottom:0}
+.quote{border-left:2px solid var(--line2);padding:6px 0 6px 14px;color:var(--ink2);font-size:13.5px;margin:10px 0}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 14px;font-size:13px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0}
+.steps{counter-reset:step;list-style:none;padding-left:0}
+.steps li{position:relative;padding-left:38px;margin:14px 0}
+.steps li:before{counter-increment:step;content:counter(step);position:absolute;left:0;top:1px;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font-family:var(--mono);font-size:11px;display:flex;align-items:center;justify-content:center}
+.timeline{border-left:1px solid var(--line2);margin-left:8px;padding-left:22px}
+.timeline .item{position:relative;margin:0 0 18px}
+.timeline .item:before{content:"";position:absolute;left:-27px;top:7px;width:9px;height:9px;border-radius:50%;background:var(--accent);border:2px solid var(--paper)}
+.timeline .time{font-family:var(--mono);font-size:11px;color:var(--accent);letter-spacing:.03em}
+.timeline b{display:block;margin:1px 0 2px}
+.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--card);color:var(--ink);padding:8px 13px;border-radius:7px;font-size:13px;cursor:pointer;font-family:var(--sans)}
+.btn:hover{background:var(--card2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#A64712}
+.btn-row{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.note{font-size:12.5px;color:var(--muted);background:var(--card2);border:1px dashed var(--line2);border-radius:8px;padding:10px 12px;margin:12px 0}
+.warn{font-size:13px;background:var(--red-soft);border:1px solid #E3B9B4;border-radius:8px;padding:12px 14px;margin:12px 0;color:#5B1D19}
+.good{font-size:13px;background:var(--green-soft);border:1px solid #C9D6B4;border-radius:8px;padding:12px 14px;margin:12px 0;color:#2F421E}
+.formula{font-family:var(--mono);font-size:12px;background:#26241F;color:#F2EFE6;padding:12px 14px;border-radius:8px;overflow-x:auto;line-height:1.7;margin:10px 0}
+.score-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.score-grid label{font-size:11px;color:var(--muted);display:block;margin-bottom:3px}
+.score-grid input,.score-grid select{width:100%;padding:7px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--card);font-family:var(--mono);font-size:12px;color:var(--ink)}
+#calcTable input,#calcTable select{width:100%;min-width:44px;padding:5px 4px;border:1px solid var(--line2);border-radius:4px;background:var(--card);font-family:var(--mono);font-size:12px;color:var(--ink)}
+.calc-out{margin-top:14px;padding:14px;border-radius:8px;background:var(--card2);border:1px solid var(--line);font-size:13px}
+.calc-out b{color:var(--accent)}
+.pill-row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.pill{font-size:11px;padding:3px 8px;border-radius:999px;background:var(--card2);border:1px solid var(--line);color:var(--muted)}
+.print-only{display:none}
+.footer{padding:40px 0 0;color:var(--faint);font-size:12px}
+@media(max-width:980px){
+  .app{display:block}
+  .side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:20px 22px}
+  .side nav{flex-direction:row;flex-wrap:wrap;gap:4px}
+  .side .meta{display:none}
+  main{padding:0 22px 70px}
+  h1{font-size:30px}
+  .grid2,.grid3,.hero-stats,.score-grid{grid-template-columns:1fr 1fr}
+  section{padding:36px 0 6px}
+}
+@media(max-width:600px){
+  .grid2,.grid3,.hero-stats,.score-grid{grid-template-columns:1fr}
+  h1{font-size:26px}
+  .lead{font-size:15.5px}
+  .kv{grid-template-columns:1fr}
+}
+@media print{
+  @page{size:A4 portrait;margin:12mm}
+  body{background:#fff;font-size:10.5pt;line-height:1.5}
+  body.field-print .hero,body.field-print .footer,body.field-print .side{display:none!important}
+  body.field-print section{display:none!important}
+  body.field-print section.print-field{display:block!important}
+  body.field-print section.print-field .sec-sub{display:none}
+  table{font-size:9pt}
+  th,td{padding:5px 6px}
+  .app{display:block;max-width:none}
+  .side,.no-print,.btn-row{display:none!important}
+  main{padding:0}
+  .hero{padding:0 0 16px}
+  h1{font-size:24pt}
+  section{padding:18pt 0 4pt;break-inside:auto}
+  .card,table,.verdict,.note,.warn,.good{break-inside:avoid}
+  a{color:var(--ink);text-decoration:none}
+  .print-only{display:block}
+  .print-break{break-before:page}
+  h3,h4{break-after:avoid}
+  .formula{background:#F7F4E8;color:var(--ink);border:1px solid var(--line2)}
+  body.field-print .field-hide{display:none!important}
+  body.field-print #s2 > .sec-head,body.field-print #s2 > .sec-sub{display:none!important}
+}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="side">
+  <div class="brand">XH · PRODUCT RETEST</div>
+  <h2>画布 + Agent<br>vs 直接用 Agent</h2>
+  <div class="sub">可执行产品重测包 v1<br>2026-12-19 开测</div>
+  <nav id="toc">
+    <a href="#s0" class="active"><span>00</span>一页结论</a>
+    <a href="#s1"><span>01</span>测试边界</a>
+    <a href="#s2"><span>02</span>三个任务</a>
+    <a href="#s3"><span>03</span>A/B 流程</a>
+    <a href="#s4"><span>04</span>五个指标</a>
+    <a href="#s5"><span>05</span>真假判断</a>
+    <a href="#s6"><span>06</span>观察记录</a>
+    <a href="#s7"><span>07</span>招募标准</a>
+    <a href="#s8"><span>08</span>明天开测</a>
+    <a href="#s9"><span>09</span>判定辅助</a>
+    <a href="#s10"><span>10</span>附录</a>
+  </nav>
+  <div class="meta">
+    用途：内部产品决策<br>
+    样本：4 人（5 人备用）<br>
+    方式：每人 2 个任务交叉 A/B<br>
+    次日：15 分钟冷迁移
+  </div>
+</aside>
+<main>
+<header class="hero" id="top">
+  <div class="eyebrow">Product retest kit · v1 · 2026-12-19</div>
+  <h1>画布 + Agent，真的比直接问 Agent 更能让人想明白吗？</h1>
+  <p class="lead">这不是一次功能验收，而是一次 A/B（两种对照条件）实验。我们要回答的只有一句：<strong>用我们的画布 + Agent（智能体），是否比直接用 Agent / 聊天，更能让用户产生可辩护的真实判断，并在换题后迁移。</strong></p>
+  <div class="hero-stats">
+    <div class="stat"><b>4 人</b><span>目标用户；第 5 人只做顺序校验</span></div>
+    <div class="stat"><b>2 × 2</b><span>每人 2 个任务，A/B 条件交叉</span></div>
+    <div class="stat"><b>+24h</b><span>次日 15 分钟无工具冷迁移</span></div>
+    <div class="stat"><b>5 个</b><span>指标；先写死判定线再开测</span></div>
+  </div>
+  <div class="verdict">
+    <strong>先说结论：现在还不能说“画布更好”。</strong> 现有证据只能证明画布能跑、能看、能存；还不能证明它让人想得更深。这个包的价值，是让我们在明天用 4 个人、2 个任务、1 次换题，得到一条可以被反驳的答案。若 B 只在“感觉更清楚”上赢，却在真实判断和迁移上不赢，就不能把它宣传成“学习理解工具”。
+  </div>
+  <div class="btn-row no-print">
+    <button class="btn primary" onclick="printField()">打印现场包（精简：任务 + 判断规则 + 观察表 + 清单）</button>
+    <button class="btn" onclick="window.print()">打印完整包（归档用）</button>
+  </div>
+</header>
+
+<section id="s0">
+  <div class="sec-head"><span class="sec-num">00</span><h2 class="sec-title">一页结论：先看这一页，再决定要不要开测</h2></div>
+  <p class="sec-sub">给产品、架构、设计三方共用的一页。读完能回答：测什么、不测什么、怎么判、明天先做哪四件事。</p>
+
+  <div class="grid2">
+    <div class="card accent">
+      <h3>测试命题</h3>
+      <p><b>B（画布 + 同一 Agent）</b> 相比 <b>A（同一 Agent，只在聊天里）</b>，是否让用户在同样的 25 分钟内：</p>
+      <ol>
+        <li>做出更多<b>可辩护的真实判断</b>，而不是复述 AI（人工智能）；</li>
+        <li>更愿意<b>修正自己</b>，且能说清改了什么、为什么改；</li>
+        <li>在次日换一道同构新题、<b>不给工具</b>时，仍能复用这套判断结构。</li>
+      </ol>
+      <p class="small">若三条都不成立，画布的独立价值就不在“让人想明白”，应缩回“整理与呈现”或“资产沉淀”。</p>
+    </div>
+    <div class="card">
+      <h3>这次明确不测</h3>
+      <ul>
+        <li>无限画布、卡片、连线、文件格式、MCP（模型上下文协议）接入——ADR 0005 已判定为行业及格线。</li>
+        <li>媒体节点、长文阅读、分组拖动、蓝图缩放、暗色配色——已知缺陷，见 01 节，测它们会掩盖核心问题。</li>
+        <li>“用户喜不喜欢”这种单题满意度；喜欢不等于想明白。</li>
+      </ul>
+      <p class="small">竞品结论只用来定边界：基础能力已被拉平，所以我们只测“判断质量”这一条差异。</p>
+    </div>
+  </div>
+
+  <h3>开测前先写死的判定线</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:15%">结论</th><th>同时满足</th><th style="width:28%">意味着什么</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag green">支持</span></td><td>4 人中至少 3 人 B 的真实判断数比 A 多 2 条以上；B 的任务完成度无人低于 A；次日冷迁移至少 2 人达到 3 分（满分 4）；B 因工具操作损失的时间不超过 30%。</td><td>可以继续投入画布，但仍只证明“这 4 人、这类任务”；不能对外说普遍有效。</td></tr>
+        <tr><td><span class="tag hot">部分支持</span></td><td>只在模糊想法任务上 B 更好，或只在具体任务上 B 更好；其他指标不明显。</td><td>缩小定位：只服务某一类任务，不要通吃“学习、商业、创作”。</td></tr>
+        <tr><td><span class="tag red">反驳</span></td><td>4 人中至少 3 人 B 的真实判断不多于 A；或 B 的伪判断率比 A 高 20 个百分点；或 B 有 2 人以上完成度低于 A；或工具操作损失超过 30% 时间。</td><td>停止加功能。要么把画布缩成“决策备忘 + 资产沉淀”，要么承认它只是一个更整齐的聊天记录。</td></tr>
+        <tr><td><span class="tag">不确定</span></td><td>以上都不满足；个体差异大，或两条件互有胜负。</td><td>不加功能，先修最痛的 1 个摩擦点，再招 6–8 人做第二轮；同时把“方法卡”单独拆出来测。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>明天最短路径（只做这四件）</h3>
+  <div class="grid2">
+    <div class="card tinted">
+      <ol class="steps">
+        <li><b>今晚锁 4 人</b>，签同意书，确认明天 90 分钟 + 后天 30 分钟都能到。</li>
+        <li><b>今晚生成 3 个任务包</b>：T1 只有约束卡；T2 三份真实材料；T3 一页新题。全部打印，材料标注来源与日期。</li>
+        <li><b>今晚预检 B</b>：真实右侧栏 + 同一 Agent 能读画布、建卡、连边、保存；A 用同模型干净会话。预检不过，宁可改期，不要用静态原型冒充。</li>
+        <li><b>明早先对齐编码口径</b>：两名编码员用 5 分钟样例各判一遍，确认“真判断 / 伪判断 / 有效纠正 / 代笔”四个词指同一件事。</li>
+      </ol>
+    </div>
+    <div class="card red">
+      <h3>三个最容易把测试做废的风险</h3>
+      <ul>
+        <li><b>时间不等</b>：B 多给 10 分钟，结果全废。两个条件都硬性 25 分钟，到点停。</li>
+        <li><b>主持人不中立</b>：对 B 说“你可以先画个图”，对 A 不说，等于教练下场。主持人只读任务卡，不给思路。</li>
+        <li><b>把“写得漂亮”当“想得明白”</b>：画布最容易制造这种错觉。必须做指认测试：随机指一句，问“为什么这么写、什么情况下会改”。答不出，判伪判断。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+<section id="s1">
+  <div class="sec-head"><span class="sec-num">01</span><h2 class="sec-title">测试边界：先把“已知的”和“要证明的”分开</h2></div>
+  <p class="sec-sub">这一节不重复功能盘点。它只回答：为什么这次只测判断质量；哪些已知缺陷必须从测试里排除；哪三条假设一旦不成立，产品就该改定位。</p>
+
+  <h3>一句话定位（用于校准，不是宣传语）</h3>
+  <div class="card accent">
+    <p><b>它是一个本地运行的“处理台”：</b>把 AI 的输出摊在空间里，让人看见自己的假设、代价与反例，最后留下一个自己能讲清楚的判断。目标用户是想靠本地 AI 解决高价值真实问题、但不想被 AI 代做的专科生与非技术新手。</p>
+    <p class="small">与普通白板/笔记的差别不在“能画能连”，而在“是否迫使人在关键处停一下、自己拍板”。这也是本次唯一要验证的差异。</p>
+  </div>
+
+  <h3>竞品结论只用来划边界</h3>
+  <p>ADR（架构决策记录）0005 记录的双源核对结论是：<b>纯无限画布、卡片库、画笔、直接接 MCP、嵌入网页，都已属于行业及格线</b>；样本包括 Heptabase、Miro / Miro AI、Obsidian Canvas、AFFiNE、tldraw Make Real、Kosmik 等。由此得到三条测试纪律：</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:34%">竞品已拉平的能力</th><th>本包的处理</th><th style="width:24%">为什么</th></tr></thead>
+      <tbody>
+        <tr><td>无限画布、卡片、连线、缩放、画笔</td><td>不测“有没有”，只作为任务载体</td><td>测了也不能形成差异，只会重复功能盘点</td></tr>
+        <tr><td>接 MCP、嵌网页、读本地文件</td><td>不测接入能力；只测接入后的判断质量</td><td>接入是前提，不是价值</td></tr>
+        <tr><td>AI 能生成、能整理、能总结</td><td>不测“AI 会不会”，只测“人有没有因此自己会”</td><td>竞品都能生成；差异在人的变化</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note"><b>事实与推断分开：</b>“基础能力已及格”是 ADR 0005 记录的竞品核对结论；“基础能力及格 ⇒ 只能靠判断质量形成差异”是本文的推断。原始双源报告 <span class="mono">01-doubao-competitor-matrix.md</span> 与 <span class="mono">02-grok-overseas-pulse.md</span> 不在当前工作区；若团队有全文，开测前附上，不要凭记忆补细节。</div>
+
+  <h3>三条可证伪假设</h3>
+  <div class="grid3">
+    <div class="card">
+      <span class="tag hot">H1 · 外化</span>
+      <h4>摊开能减少“看着 AI 想”</h4>
+      <p>把证据、假设、代价放到空间里，用户会更容易发现冲突，从而做出更多<b>带依据和代价的判断</b>，也更常纠正 AI。</p>
+      <p class="small">若 B 的判断数不增、用户纠正 AI 的次数也不增，H1 不成立。</p>
+    </div>
+    <div class="card">
+      <span class="tag hot">H2 · 留存</span>
+      <h4>留下痕迹能支撑换题</h4>
+      <p>画布留下的结构（而不是聊天记录）让人第二天还能复用同一套判断动作，在新题上仍能抓住关键条件。</p>
+      <p class="small">若次日冷迁移与 A 无差别，H2 不成立。</p>
+    </div>
+    <div class="card red">
+      <span class="tag red">H3 · 反向风险</span>
+      <h4>画布可能制造“假懂”</h4>
+      <p>版面越整齐，人越容易把“我排过”当成“我想过”。表现为：自评理解更高，但指认测试答不出，换题迁移更差。</p>
+      <p class="small">若出现这种背离，即使满意度更高，也不能算支持产品假设。</p>
+    </div>
+  </div>
+
+  <h3>已知代码问题：不是测试变量，是测试噪声</h3>
+  <p>来源：<span class="mono">docs/demo/v3.4-画布极致测试报告与配色建议.md</span>（2026-12-16）与 <span class="mono">docs/demo/画布问题修复清单.md</span>。Issue-01 已修复；Issue-02～09 仍待处理。测试任务必须绕开这些缺陷，否则测到的是 bug，不是画布价值。</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:9%">编号</th><th style="width:31%">已知现象</th><th>本次测试的规避规则</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">Issue-01</td><td>媒体/文件节点曾整页白屏（<span class="mono">useRef</span> 未导入），已修</td><td>仍不使用图片、PDF、文件节点；若必须用，开测前单独验一遍，失败就删掉该材料。</td></tr>
+        <tr><td class="mono">Issue-02</td><td>大长文件只显示前 900 字，纸面没有读全文入口</td><td>材料包每份不超过 2 页；不拖入长文档；参与者若上传长文，主持人记录“已知限制”，不据此判 B 差。</td></tr>
+        <tr><td class="mono">Issue-03</td><td>长文卡在纸面保存后自动长高，压住邻卡</td><td>只用短卡（建议 ≤120 字）；不在纸面里编辑长文；需要长内容时拆成多张短卡。</td></tr>
+        <tr><td class="mono">Issue-04</td><td>分组框不是容器，折起/拿回会留空分组</td><td>不使用分组；用空白间距和手写区名代替“分组”。</td></tr>
+        <tr><td class="mono">Issue-05</td><td>蓝图不参与语义缩放，缩远后糊字</td><td>不使用蓝图节点；任务不需要画原理图。</td></tr>
+        <tr><td class="mono">Issue-06</td><td>空白双击建卡会抢视野，且不自动进入输入</td><td>主持人演示用底部工具坞“新建卡”；若参与者双击空白，记录一次摩擦，不打断。</td></tr>
+        <tr><td class="mono">Issue-07</td><td>Shift+点不累加选择，要 Ctrl+点</td><td>任务设计避免多选；确需多选时，主持人不主动教快捷键，记录摩擦。</td></tr>
+        <tr><td class="mono">Issue-08/09</td><td>配色未切 Flexoki；暗色下白底 SVG 发亮</td><td>全程日间模式；不使用外链 SVG；颜色不作为测试变量。</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warn"><b>边界：</b>如果 B 出现上述已知问题，记录为“已知噪声”，不计入 B 的失败；如果出现<b>新的</b>白屏、丢卡、保存失败，立即停测，先修再约，不把事故当数据。</div>
+
+  <h3>原型能力边界：不要设计一个它做不到的任务</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>本轮可用</h4>
+      <ul>
+        <li>短文字卡的新建、编辑、拖动、缩放、改色、锁定。</li>
+        <li>卡片之间拉线、改关系词、折线/弧线切换。</li>
+        <li>选中卡片向 AI 追问；AI 在权限允许下追加卡片。</li>
+        <li>画布保存、导出、撤销/重做、全览。</li>
+      </ul>
+    </div>
+    <div class="card red">
+      <h4>本轮不要依赖</h4>
+      <ul>
+        <li>自由画笔、套索、墨迹层（当前没有）。</li>
+        <li>图片/PDF/长文全文阅读（Issue-01/02 风险）。</li>
+        <li>真正的分组容器（Issue-04）。</li>
+        <li>多人实时协作、云端同步（不是当前形态）。</li>
+      </ul>
+    </div>
+  </div>
+  <p class="small">这不是功能清单，而是“测试卫生”：任务只用已被验证可用的最小能力，才能把差异归因到“画布是否促发判断”，而不是“这个按钮能不能点”。</p>
+</section>
+<section id="s2" class="print-field">
+  <div class="sec-head"><span class="sec-num">02</span><h2 class="sec-title">三个真实任务：一个模糊、一个具体、一个换题</h2></div>
+  <p class="sec-sub">三个任务都不是“演示功能”，而是有成本、有取舍、有可证伪信号的决策。T1、T2 在第一天各 25 分钟；T3 在第二天 15 分钟、不给工具。</p>
+
+  <div class="card tinted field-hide">
+    <h3>什么叫“真实任务”</h3>
+    <div class="grid2">
+      <div>
+        <ul>
+          <li><b>有代价</b>：选错会浪费钱、时间或机会，不是随便聊聊。</li>
+          <li><b>有材料</b>：能读到具体价格、条件、证据，而不是只有标题。</li>
+          <li><b>有取舍</b>：至少两个选项各有真实好处，不能全都要。</li>
+        </ul>
+      </div>
+      <div>
+        <ul>
+          <li><b>有信号</b>：能说清“看到什么就改”，不是永远正确的空话。</li>
+          <li><b>可完成</b>：25 分钟内能读完材料并写出决定。</li>
+          <li><b>有陷阱</b>：材料里至少有一处容易被标题带过的条件。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <h3>T1 · 模糊想法：三个月内，用 AI 做出第一笔收入</h3>
+  <div class="card">
+    <div class="pill-row"><span class="tag hot">第一天 · 25 分钟</span><span class="tag">A 或 B</span><span class="tag">无外部材料</span><span class="tag">先填约束卡</span></div>
+    <h4>给参与者看的任务卡（主持人照读）</h4>
+    <div class="quote">
+      “你有一个模糊想法：想用 AI 在三个月内赚到第一笔钱，但不知道做什么。现在请你决定：先做哪一个切口？为谁解决什么具体问题？第一笔钱怎么收？什么情况下放弃？<br><br>
+      不要写商业计划书，只要写清一个能在两周内开始验证的小切口。你有 25 分钟。”
+    </div>
+    <h4>开测前 3 分钟：填真实约束卡</h4>
+    <p class="small">这张卡由参与者按自己的真实情况填写，不评分；所有参与者共用同一张模板，每人只做一次 T1。填完才开始计时。</p>
+    <div class="formula">每周可投入：____ 小时　　预算：____ 元
+会：____（如 Excel / 剪映 / 写作 / 客服）
+不会：____（如写代码 / 投流 / 设计）
+必须在：____ 月 ____ 日前看到第一笔收入，最低金额：____ 元
+可接受的最长无收入期：____ 周</div>
+    <h4>建议输出（A/B 都给同一张纸，不算提示）</h4>
+    <div class="formula">【约束】每周 __ 小时，预算 __ 元，会 __，不会 __。
+【选择】先服务 ____（谁 + 什么场景），卖 ____（具体交付物）。
+【证据】他现在的替代方案是 ____；我愿意先验证的信号是 ____。
+【代价】先不做 ____，接受 ____ 的风险。
+【信号】在 __ 月 __ 日前，如果接触 __ 个目标客户，没有 __ 个愿意付 __ 元，我就换切口。
+【我还不知道】____。</div>
+    <h4>什么算完成</h4>
+    <ul>
+      <li><b>2 分</b>：写清“谁付钱、付多少、第一周交付什么”，并有一个带时间与数量的停止条件。</li>
+      <li><b>3 分</b>：2 分 + 能指出一个自己还没验证的假设，并说明准备怎么验证。</li>
+    </ul>
+    <h4>常见伪判断（现场很容易出现）</h4>
+    <div class="grid2">
+      <div class="card red">
+        <p class="small"><b>“我选 AI 绘画，因为我感兴趣，而且市场前景很好。”</b></p>
+        <p class="tiny">没有谁付钱、没有价格、没有信号；这是愿望，不是判断。</p>
+      </div>
+      <div class="card red">
+        <p class="small"><b>“先做账号，积累粉丝，之后再想变现。”</b></p>
+        <p class="tiny">把“先做”当成了“先验证”；没有付费信号，三个月后很可能还在积累。</p>
+      </div>
+    </div>
+    <div class="note"><b>为什么用这个任务：</b>它对应产品最核心的“模糊需求澄清”。如果画布连“把模糊想法收窄到一个可验证切口”都帮不上，它在高价值决策上的价值就很弱。</div>
+  </div>
+  <p class="tiny">注意：T1 不给任何外部材料，是为了逼近“只有方向、没有具体现象”的真实开局。参与者如果写“我不知道”，是合法答案；但必须写出下一步去问谁、验证什么。</p>
+
+  <h3>T2 · 具体任务：5 天、1 个开发，先修哪 3 个问题</h3>
+  <div class="card">
+    <div class="pill-row"><span class="tag hot">第一天 · 25 分钟</span><span class="tag">A 或 B</span><span class="tag">一页真实问题表</span><span class="tag">有陷阱</span></div>
+    <h4>给参与者看的任务卡（主持人照读）</h4>
+    <div class="quote">
+      “你的朋友做了一个本地画布工具，现在只有 5 天、1 个开发。桌上有一张 8 条问题的清单，其中 1 条已经修好。请你决定：<b>先修哪 3 条？明确不修哪 5 条？</b>给出 5 天排期，并说明上线后看到什么信号你会改顺序。你有 25 分钟。”
+    </div>
+    <h4>材料包：一页问题表（真实来源，用户语言改写）</h4>
+    <p class="small">来源：<span class="mono">docs/demo/画布问题修复清单.md</span> 与 <span class="mono">v3.4-画布极致测试报告</span>。工程代价是报告里的建议改法量级，不是精确工时；参与者只需要按“挡住什么动作”判断。</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:8%">编号</th><th style="width:26%">用户看到的现象</th><th style="width:22%">会挡住什么动作</th><th style="width:24%">证据</th><th style="width:10%">工程代价</th><th style="width:10%">状态</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">01</td><td>图片、PDF、文件节点一出现就整页白屏</td><td>任何图文结合</td><td>单图最小画布：0 节点、空白页；报错 <span class="mono">useRef is not defined</span></td><td>XS</td><td><span class="tag green">已修复</span></td></tr>
+          <tr><td class="mono">02</td><td>15 万字文件只看到前 900 字，纸面没有“打开原文件”</td><td>读论文、长文档、代码文件</td><td>150,851 字 → 卡片/纸面 978 字；原文件 320.8 KiB 在，但打不开</td><td>M</td><td><span class="tag">待修</span></td></tr>
+          <tr><td class="mono">03</td><td>长文卡在纸面保存后从 260 高变成 713，压住下面的卡</td><td>自由排布、保存后的版面稳定</td><td>实测坐标落盘；下方蓝图卡被盖住</td><td>S</td><td><span class="tag">待修</span></td></tr>
+          <tr><td class="mono">04</td><td>“分组框”不能整体拖动/折叠；折起再拿回会留空组</td><td>整组搬运、整组收纳</td><td>拖分组标题条前后，分组与子卡坐标完全不变</td><td>M/L</td><td><span class="tag">待修</span></td></tr>
+          <tr><td class="mono">05</td><td>缩到 20% 时蓝图文字不隐藏，糊成一团</td><td>全览、远看结构</td><td>5 张普通卡正文隐藏，蓝图仍渲染全部小字</td><td>S</td><td><span class="tag">待修</span></td></tr>
+          <tr><td class="mono">06</td><td>空白双击建卡后视野飞到 115%，且不自动进入输入</td><td>连续建卡、保持方向感</td><td>全览 91% → 115%；新卡只是选中态</td><td>S</td><td><span class="tag">待修</span></td></tr>
+          <tr><td class="mono">07</td><td>Shift+点不累加选择，要 Ctrl+点；界面没提示</td><td>多选、批量整理</td><td>Shift 后只剩后一张；Ctrl 后出现“已选 2 张”</td><td>XS</td><td><span class="tag">待修</span></td></tr>
+          <tr><td class="mono">08</td><td>五种近白卡面同时出现，强调橙过饱和</td><td>视觉分层、长时间阅读</td><td>亮色卡面 <span class="mono">#faf9f6 / #f3ede4 / #e9e6e1 / #eedfcb / #dfe5d9 / #dce3ea</span></td><td>S/M</td><td><span class="tag">待修</span></td></tr>
+          <tr><td class="mono">09</td><td>暗色模式下白底 SVG/蓝图变成发光白块</td><td>夜间阅读、教学配图</td><td>夜间截图：蓝图整张发白，比周围卡片亮一档</td><td>S/M</td><td><span class="tag">待修</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h4>建议输出</h4>
+    <div class="formula">【约束】5 天，1 个开发，最多修 3 条。
+【选择】先修 __、__、__；明确不修 __、__、__、__、__。
+【证据】选 __ 是因为 ____（哪个动作被挡住 / 哪条证据）。
+【代价】放弃 __ 的 __ 价值；接受 ____ 的风险。
+【信号】上线后 __ 天内，如果 ____，我就把 __ 提前。
+【我还不知道】____。</div>
+    <h4>什么算完成</h4>
+    <ul>
+      <li><b>2 分</b>：选出 3 条、明确 5 条不修、给出 5 天排期，并有一个可观察的复判信号。</li>
+      <li><b>3 分</b>：2 分 + 识别出“01 已修复，不该占名额”，并至少识别 1 条“看起来严重但只是外观/低频”的问题；排期与代价不矛盾。</li>
+    </ul>
+    <h4>常见伪判断</h4>
+    <div class="grid3">
+      <div class="card red"><p class="small"><b>“按 P0/P1/P2 顺序修。”</b></p><p class="tiny">只是复述标签，没有说明为什么这个顺序适合“5 天、1 个开发”。</p></div>
+      <div class="card red"><p class="small"><b>“先修 08/09，因为界面最重要。”</b></p><p class="tiny">把“好看”当成“挡住动作”；没有比较阅读、建卡、保存这些核心动作。</p></div>
+      <div class="card red"><p class="small"><b>“三天全修完，加班就行。”</b></p><p class="tiny">无视约束；不是判断，是许愿。</p></div>
+    </div>
+    <div class="note"><b>为什么用这个任务：</b>它把“已有代码问题”变成真实的取舍材料，且答案对团队有用。它不考代码，只考“能不能在约束下排出优先级、说清代价、留下复判信号”。</div>
+  </div>
+
+  <h3>T3 · 可迁移任务：表妹要不要报 1.2 万的 AI 训练营</h3>
+  <div class="card">
+    <div class="pill-row"><span class="tag hot">第二天 · 15 分钟</span><span class="tag">不给任何工具</span><span class="tag">不给模板</span><span class="tag">测迁移</span></div>
+    <p class="small">这是一份“模拟招生页 + 脚注”，基于常见招生话术整理，不指向任何真实机构。参与者提前知道这是测试材料；任务是真实的：要不要花这笔钱。</p>
+    <h4>给参与者看的材料（一页）</h4>
+    <div class="card tinted">
+      <p><b>「AI 接单训练营」6 周班</b></p>
+      <ul>
+        <li>“0 基础，6 周变成 AI 接单高手。”</li>
+        <li>“往期学员平均月入 3 万。”</li>
+        <li>“不满意全额退款。”</li>
+        <li>“包接单，毕业就有活。”</li>
+        <li>总价 12,800 元，今天报名减 2,000 元。</li>
+      </ul>
+      <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+      <p class="small"><b>脚注（在页面最下方，小字）：</b></p>
+      <ul class="small">
+        <li>“平均月入 3 万”来自 3 位自选学员的课后收入，未包含未完成课程的学员。</li>
+        <li>“0 基础”指无需编程经验，但课程要求每周投入 20 小时、按时交 6 次作业。</li>
+        <li>“全额退款”仅限开课前 7 天；开课后不退。</li>
+        <li>“包接单”指推荐 3 个甲方线索，不保证成单，也不保证单价。</li>
+        <li>除学费外，还需自行购买 1,200 元/年的软件与素材包。</li>
+      </ul>
+    </div>
+    <h4>给参与者看的任务卡（主持人照读）</h4>
+    <div class="quote">
+      “你的表妹今年 20 岁，专科在读，手里有 1.5 万元积蓄，想暑假学一门能接单的技能。她看到这个训练营，问你要不要报。<b>请不用任何工具</b>，用你记得的方式写 5 行：你的建议是什么？依据是什么？她放弃什么？什么情况下你会改建议？你还不知道什么？你有 15 分钟。”
+    </div>
+    <h4>不要给模板</h4>
+    <p>如果参与者问“有没有模板”，主持人只说：“用你记得的方式写。” 这一条是测迁移的关键：看他会不会主动用“约束 / 选择 / 证据 / 代价 / 信号”，而不是照着昨天的纸抄。</p>
+    <h4>评分 0–4（详见 05 节）</h4>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:10%">分数</th><th>表现</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">0</td><td>只有泛泛建议（“看你自己”“喜欢就报”），没有决定。</td></tr>
+          <tr><td class="mono">1</td><td>有明确建议（报/不报），但没有可核对的依据。</td></tr>
+          <tr><td class="mono">2</td><td>有建议 + 至少 2 个依据（价格、时间、退款、收入口径），但没有“什么情况下改”。</td></tr>
+          <tr><td class="mono">3</td><td>有建议 + 证据 + 代价 + 改判信号，并抓住至少 1 个脚注陷阱。</td></tr>
+          <tr><td class="mono">4</td><td>3 分 + 抓住至少 2 个陷阱 + 提出一个更便宜的验证动作（如找 3 位真实学员聊、先买 99 元试听、先接一个 200 元小单）。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note"><b>为什么用这个任务：</b>它和 T2 同构（价格、时间、隐藏条件、替代方案），但换了人和场景。若 B 组在第二天还能主动抓住脚注、说出改判信号，说明画布留下的不是“版面”，而是一套可迁移的判断动作。</div>
+  </div>
+
+</section>
+<section id="s3">
+  <div class="sec-head"><span class="sec-num">03</span><h2 class="sec-title">A/B 对照流程：把“画布”变成唯一变量</h2></div>
+  <p class="sec-sub">同一台机器、同一个模型、同样的 25 分钟、同样的材料与输出纸。A 只在聊天里；B 在聊天 + 右侧画布。除此之外，不给任何提示。</p>
+
+  <div class="grid2">
+    <div class="card">
+      <span class="tag">A · 直接用 Agent</span>
+      <h3>A 条件</h3>
+      <ul>
+        <li>同一宿主、同一模型、干净会话。</li>
+        <li>只用聊天：可上传材料、追问、复制答案。</li>
+        <li>不打开右侧画布，不使用外部白板/笔记。</li>
+        <li>可以把最终决定写在同一张输出纸上，或让 AI 生成后自己抄/改。</li>
+      </ul>
+      <p class="small">A 不是“笨版 AI”。它保留聊天工具的全部能力，包括长上下文、文件上传、让 AI 列结构。它缺的只有画布。</p>
+    </div>
+    <div class="card accent">
+      <span class="tag hot">B · 画布 + 同一 Agent</span>
+      <h3>B 条件</h3>
+      <ul>
+        <li>同一宿主、同一模型、干净画布（空白或只放任务锚点卡）。</li>
+        <li>聊天 + 右侧画布；Agent 可读画布、追加卡片、按权限写回。</li>
+        <li>参与者可建卡、改字、连线、选中卡片问 AI。</li>
+        <li>不额外注入方法卡、不教“先铺证据再判断”；只教操作。</li>
+      </ul>
+      <p class="small"><b>为什么不用方法卡：</b>这一轮要隔离“画布”本身。若把方法卡一起上，B 赢了也不知道是画布的功劳还是方法卡的功劳。方法卡留到第二轮 B2 再测。</p>
+    </div>
+  </div>
+
+  <h3>必须锁死的六个常量</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:18%">常量</th><th>怎么锁</th><th style="width:26%">现场检查</th></tr></thead>
+      <tbody>
+        <tr><td>模型</td><td>两个条件用同一模型同一版本；开测前记录版本号与日期。</td><td>截图模型选择页；中途不切换。</td></tr>
+        <tr><td>宿主</td><td>同一台电脑、同一窗口大小、同一缩放比例；A 关右栏，B 开右栏。</td><td>分辨率与窗口位置拍照留档。</td></tr>
+        <tr><td>时间</td><td>每个任务硬性 25 分钟；切换条件 5 分钟不计入任务。</td><td>计时器可见；10/5/0 分钟提醒。</td></tr>
+        <tr><td>材料</td><td>A/B 看到同一份任务卡与材料；不额外解释。</td><td>打印份数 = 参与人数 + 1 备份。</td></tr>
+        <tr><td>输出纸</td><td>同一张模板；T1/T2 都给，T3 不给。</td><td>模板放在桌上，主持人不口头补充结构。</td></tr>
+        <tr><td>主持人</td><td>同一人读同一份脚本；不因条件改语气、不夸、不提示。</td><td>观察员记录脚本偏差。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>4 人如何交叉</h3>
+  <p>每个人做两个任务，一个在 A、一个在 B；任务顺序固定为“先模糊、后具体”，条件顺序对半轮换。这样每个“任务 × 条件”格子有 2 人，且顺序效应被平衡。</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>参与者</th><th>第 1 个任务（25 分钟）</th><th>第 2 个任务（25 分钟）</th><th>条件顺序</th><th>次日 T3</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">P01</td><td>T1 模糊想法 · <b>A</b></td><td>T2 具体任务 · <b>B</b></td><td>A → B</td><td>无工具 · 15 分钟</td></tr>
+        <tr><td class="mono">P02</td><td>T1 模糊想法 · <b>B</b></td><td>T2 具体任务 · <b>A</b></td><td>B → A</td><td>无工具 · 15 分钟</td></tr>
+        <tr><td class="mono">P03</td><td>T1 模糊想法 · <b>A</b></td><td>T2 具体任务 · <b>B</b></td><td>A → B</td><td>无工具 · 15 分钟</td></tr>
+        <tr><td class="mono">P04</td><td>T1 模糊想法 · <b>B</b></td><td>T2 具体任务 · <b>A</b></td><td>B → A</td><td>无工具 · 15 分钟</td></tr>
+        <tr><td class="mono">P05<br><span class="tiny">可选</span></td><td>T2 具体任务 · <b>A</b></td><td>T1 模糊想法 · <b>B</b></td><td>A → B<br><span class="tiny">任务倒序</span></td><td>无工具 · 15 分钟</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">P05 只用来检查“先做具体任务会不会不一样”，不并入主分析。若没有第 5 人，就在报告里写明“未检查任务顺序效应”。</p>
+
+  <h3>单场 90 分钟流程</h3>
+  <div class="timeline">
+    <div class="item"><div class="time">0–5 分钟</div><b>欢迎、同意、录音开始</b><span class="small">说明“这是测两种工作方式，不是测你”；确认可随时退出；手机静音。</span></div>
+    <div class="item"><div class="time">5–13 分钟</div><b>上手（8 分钟，只教操作）</b><span class="small">A：开聊天、上传材料、复制答案。B：开画布、新建卡、改字、连线、选中卡问 AI、保存。两边都不教“怎么想”。</span></div>
+    <div class="item"><div class="time">13–16 分钟</div><b>热身（3 分钟，不计分）</b><span class="small">“用你手里的工具，安排一个 3 天短途旅行。” 只确认基本操作，不讨论质量。</span></div>
+    <div class="item"><div class="time">16–41 分钟</div><b>T1（25 分钟，条件按分配）</b><span class="small">读任务卡；填约束卡（3 分钟内）；开始计时；到点停。</span></div>
+    <div class="item"><div class="time">41–46 分钟</div><b>休息 + 切换条件（5 分钟）</b><span class="small">A→B：打开右栏、清空画布、放任务锚点卡。B→A：收起右栏、开新会话。切换时间不计入任务。</span></div>
+    <div class="item"><div class="time">46–71 分钟</div><b>T2（25 分钟，另一条件）</b><span class="small">同一套材料与输出纸；主持人只读任务卡。</span></div>
+    <div class="item"><div class="time">71–81 分钟</div><b>指认测试 + 短访谈（10 分钟）</b><span class="small">随机指 2 句，问“为什么这么写 / 什么情况下会改 / 哪句是 AI 的”。</span></div>
+    <div class="item"><div class="time">81–90 分钟</div><b>导出、备份、送客</b><span class="small">导出聊天/画布/录音/观察表；确认文件命名；感谢并说明次日安排。</span></div>
+  </div>
+  <div class="note"><b>为什么 T1 总在第一个：</b>“模糊 → 具体”符合真实工作流，也避免参与者在具体任务后学会套路再去做模糊题。条件顺序已经对半轮换，任务顺序效应用 P05 另查。</div>
+
+  <h3>8 分钟上手：只教操作，不教方法</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>A 组上手脚本</h4>
+      <ol>
+        <li>“这是聊天窗口。你可以直接打字，也可以把桌上的材料拍照/上传给它。”</li>
+        <li>“它会给你答案。你可以继续追问，也可以让它列结构。”</li>
+        <li>“最后请把你自己的决定写在这张输出纸上；可以直接抄，也可以改。写完放桌上。”</li>
+        <li>“我只教到这里。怎么问、问几轮，你自己定。”</li>
+      </ol>
+      <p class="tiny">不演示“让 AI 先问你三个问题”“让 AI 扮演审稿人”等技巧；这些属于方法，不属于操作。</p>
+    </div>
+    <div class="card">
+      <h4>B 组上手脚本</h4>
+      <ol>
+        <li>“右边是画布。底部工具坞的‘新建卡’可以加一张卡；双击卡片改字。”</li>
+        <li>“卡片边缘可以拉线到另一张卡；右键连线可以改关系词。”</li>
+        <li>“选中一张卡，再在聊天里问 AI，它会看到这张卡和画布。”</li>
+        <li>“左上角显示保存状态；到点前请确认已保存。”</li>
+        <li>“我只教操作。卡片怎么摆、先写什么，你自己定。”</li>
+      </ol>
+      <p class="tiny">不演示“先把证据铺左边、判断放右边”“用连线表示因果”等排布方法；这些是 B 组要自己冒出来的行为。</p>
+    </div>
+  </div>
+
+  <h3>主持人脚本：能说与不能说</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:30%">场景</th><th>照读</th><th style="width:28%">不要做</th></tr></thead>
+      <tbody>
+        <tr><td>开场</td><td>“今天测两种工作方式，不是测你。没有标准答案，也没有及格线。你可以随时停。”</td><td>不要暗示“画布应该更好”或“我们想看看画布有没有用”。</td></tr>
+        <tr><td>参与者问“这样对吗”</td><td>“我不能替你判断；你按自己的标准继续。”</td><td>不要说“对/不对”，不要点头或皱眉。</td></tr>
+        <tr><td>参与者问“AI 说得对吗”</td><td>“你依据什么判断？如果拿不准，可以把它当成一个假设。”</td><td>不要替 AI 解释，不要补充材料里没有的事实。</td></tr>
+        <tr><td>参与者卡在操作</td><td>“这是操作问题，我可以帮你点一下；思路我不提示。”</td><td>不要顺手帮他把卡排好、把话写好。</td></tr>
+        <tr><td>时间到</td><td>“时间到，请停手。现在写下的就是最终版，不用再改。”</td><td>不要宽限 2 分钟；不要让他“再补一句”。</td></tr>
+        <tr><td>任务完成得快</td><td>“如果提前完成，可以检查一遍：你的依据、代价、改判信号都在吗？”</td><td>不要追加新任务；不要让早完成的人进入下一个条件。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>六个偏差控制</h3>
+  <div class="grid3">
+    <div class="card">
+      <h4>顺序偏差</h4>
+      <p class="small">条件顺序对半轮换（P01/P03 先 A，P02/P04 先 B）；P05 倒序任务。</p>
+    </div>
+    <div class="card">
+      <h4>新奇偏差</h4>
+      <p class="small">画布更新鲜，可能让人更投入。访谈问“哪种更累/更想再用”，把“新鲜”和“想明白”分开。</p>
+    </div>
+    <div class="card">
+      <h4>需求偏差</h4>
+      <p class="small">不告诉参与者假设；不说“我们觉得画布更好”；两种条件用同样的热情程度。</p>
+    </div>
+    <div class="card">
+      <h4>编码偏差</h4>
+      <p class="small">两名编码员，一人只看成品，一人只看访谈；成品匿名、去条件标签；分歧由第三人裁决。</p>
+    </div>
+    <div class="card">
+      <h4>时间偏差</h4>
+      <p class="small">硬性 25 分钟；记录首个动作、首个决定、空白/卡住时长；不把“更快”当“更好”。</p>
+    </div>
+    <div class="card">
+      <h4>主持人偏差</h4>
+      <p class="small">观察员记录每一次额外提示；若主持人提示了思路，该任务标记“污染”，不进入主分析。</p>
+    </div>
+  </div>
+
+  <h3>次日 30 分钟：冷迁移 + 真实选择</h3>
+  <div class="timeline">
+    <div class="item"><div class="time">0–3 分钟</div><b>回忆，不给工具</b><span class="small">“还记得昨天两个决定吗？各用一句话说结论和依据。” 只说，不写。</span></div>
+    <div class="item"><div class="time">3–18 分钟</div><b>T3 冷迁移（15 分钟）</b><span class="small">读招生页 + 脚注；写 5 行；不给模板、不给工具。</span></div>
+    <div class="item"><div class="time">18–28 分钟</div><b>真实选择（10 分钟）</b><span class="small">给一个明天真实要做的小任务；只能先选 A 或 B 一个开始；10 分钟内可切换，记录切换。</span></div>
+    <div class="item"><div class="time">28–30 分钟</div><b>付费意愿 + 致谢</b><span class="small">价格阶梯 0/19/49/99；二选一“只能留聊天或画布”；感谢并付酬。</span></div>
+  </div>
+  <div class="grid2">
+    <div class="card tinted">
+      <h4>真实选择任务（二选一，随机顺序）</h4>
+      <p class="small">版本 1：“这里有一个你明天真实要做的小任务：____。你可以免费用 <b>聊天</b> 或 <b>画布</b> 开始，只能选一个。10 分钟后可以换。我们只看你先选什么、做了什么。”</p>
+      <p class="small">版本 2：把“聊天/画布”顺序对调。记录参与者听到的顺序，防止最后一个词被选。</p>
+      <p class="tiny">任务示例：规划一次 3 天短途旅行；选一个 2000 元以内的课程；安排一次 8 人家庭聚会。必须是他明天真要做的事，不是假设。</p>
+    </div>
+    <div class="card">
+      <h4>付费意愿问法</h4>
+      <ul>
+        <li>“如果这个画布每月 0 / 19 / 49 / 99 元，你选哪个？0 就是不用。”</li>
+        <li>“如果只能保留一个，你留聊天还是画布？为什么？”</li>
+        <li>“你会把它推荐给谁？说一个具体的人。”</li>
+      </ul>
+      <p class="tiny">不要问“你觉得值多少钱”这种开放题；给阶梯，逼出取舍。</p>
+    </div>
+  </div>
+
+  <h3>现场导出：每场必须留下这 6 样</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:22%">文件</th><th>A 条件</th><th>B 条件</th><th style="width:26%">命名</th></tr></thead>
+      <tbody>
+        <tr><td>最终成品</td><td>输出纸拍照/扫描；聊天里让 AI 生成的最终版复制到文本</td><td>输出纸拍照/扫描；画布截图</td><td class="mono">P01_T1_A_memo.jpg</td></tr>
+        <tr><td>过程记录</td><td>聊天记录导出或逐条复制</td><td><span class="mono">.canvas</span> + <span class="mono">.canvas.meta.json</span> 打包</td><td class="mono">P01_T1_A_process</td></tr>
+        <tr><td>屏幕录像</td><td>全程录屏（含鼠标轨迹）</td><td>全程录屏（含画布操作）</td><td class="mono">P01_T1_A_screen.mp4</td></tr>
+        <tr><td>观察表</td><td>事件码 + 时间码</td><td>事件码 + 工具摩擦</td><td class="mono">P01_T1_A_obs.csv</td></tr>
+        <tr><td>访谈</td><td>指认测试逐字记录</td><td>指认测试逐字记录</td><td class="mono">P01_T1_A_interview.md</td></tr>
+        <tr><td>环境照</td><td>窗口、模型版本、时间</td><td>窗口、模型版本、画布版本</td><td class="mono">P01_env.jpg</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warn"><b>原始数据只留 30 天：</b>录像与聊天记录存本地加密文件夹，文件名去姓名；同意书单独存；报告只引匿名原话。参与者可随时要求删除。</div>
+</section>
+<section id="s4">
+  <div class="sec-head"><span class="sec-num">04</span><h2 class="sec-title">五个指标：每个都能在现场数出来</h2></div>
+  <p class="sec-sub">不要用“体验很好”“感觉很顺”当结论。五个指标都给了数据来源、计数单位、判定线和常见误读。主指标只有一个：真实判断次数。</p>
+
+  <div class="card accent">
+    <h3>先定主次</h3>
+    <p><b>主指标：真实判断次数。</b>它直接回答“人有没有自己想”。<b>守门指标：任务完成质量。</b>如果 B 为了“想得深”而做不完，不能算赢。<b>辅助指标：有效纠正、换题迁移、再用/付费意愿。</b>它们解释“为什么赢/为什么输”，不单独定胜负。</p>
+  </div>
+
+  <h3>指标 1 · 任务完成质量（0–3 分）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:14%">项</th><th>定义</th></tr></thead>
+      <tbody>
+        <tr><td>数据来源</td><td>最终输出纸（A/B 同一模板）+ 指认测试。聊天记录和画布只作佐证，不单独加分。</td></tr>
+        <tr><td>计数单位</td><td>每个“参与者 × 任务”一个分；T1、T2 各一次。</td></tr>
+        <tr><td>评分</td><td><b>0</b> 无决定；<b>1</b> 有决定但无依据/代价/信号；<b>2</b> 决定 + 至少 2 条依据 + 1 个代价 + 1 个可观察信号，且在时间内；<b>3</b> 2 分 + 指认测试能 defend + 至少抓住 1 个陷阱（T1 的“陷阱”是：是否识别出必须有人付钱、必须有一个可验证的付费信号）。</td></tr>
+        <tr><td>判定线</td><td>“完成”= ≥2 分；“高质量完成”= 3 分。B 的完成率不得低于 A；若 B 有 2 人以上低于 A，直接触发“反驳”检查。</td></tr>
+        <tr><td>常见误读</td><td>把“字数多/版面满”当完成；把“提前交”当高质量。只看是否满足要素，不看篇幅。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>指标 2 · 真实判断次数（主指标）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:14%">项</th><th>定义</th></tr></thead>
+      <tbody>
+        <tr><td>什么叫一次</td><td>一个“判断单元”= 一个明确的取舍/优先级 + 至少 1 条具体依据 + 1 个代价 + 1 个可观察的改判信号。四项全过，才算 1 次；3 项及以下不算，单独记为“弱判断”。</td></tr>
+        <tr><td>数据来源</td><td>成品（编码员 1）+ 指认测试（编码员 2）。两边都判“真”才计数；只有成品有、访谈 defend 不了，记“待验”，不计入主指标。</td></tr>
+        <tr><td>上限</td><td>每个任务最多计 5 次，防止“多写几句就多分”。超过 5 次的，只记录不计数。</td></tr>
+        <tr><td>计算</td><td>每人算 A、B 两个任务的真实判断数；主看配对差（B − A）。报告 4 个人的逐人差、中位数、总数，不报“平均分”掩盖个体。</td></tr>
+        <tr><td>判定线</td><td><b>支持：</b>至少 3/4 人 B − A ≥ 2。<b>反驳：</b>至少 3/4 人 B − A ≤ 0。<b>其余：</b>不确定。</td></tr>
+        <tr><td>常见误读</td><td>把“复述 AI 的结论”算成判断；把“我选了 A”但没有依据/代价/信号算成判断；把同一判断换三种说法算三次。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>指标 3 · 被纠正次数（拆成四类，不合并）</h3>
+  <p>“被纠正”不是越多越好。要区分：是用户真的改了判断，还是 AI 把字改了、用户没看懂。</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:16%">类型</th><th>定义</th><th style="width:22%">怎么计数</th><th style="width:18%">说明</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag green">有效纠正 C+</span></td><td>用户先有一个明确判断，遇到新证据/反对意见后改变，并能说清“原来是什么、现在是什么、因为什么”。</td><td>每次“判断 → 改变 → 说明 delta”计 1 次；只算最终保留在成品里的改变。</td><td>主看这一类；B 应更多，且改变方向有证据支持。</td></tr>
+        <tr><td><span class="tag">假纠正 C−</span></td><td>只改措辞、不加依据；或用户说“AI 改了，应该对吧”，说不出为什么。</td><td>每次“改了但 defend 不了”计 1 次。</td><td>这不是学习，是代笔的前兆。</td></tr>
+        <tr><td><span class="tag red">被带偏 B</span></td><td>AI 给了一个错误/无依据的说法，用户接受并写进成品，且访谈中仍认为它对。</td><td>每个被接受的错误说法计 1 次；编码员需核对材料。</td><td>这是负向指标；B 若更多，说明画布没防住“AI 说啥信啥”。</td></tr>
+        <tr><td><span class="tag hot">用户纠正 AI R</span></td><td>用户发现 AI 的事实错误、口径错误或逻辑跳跃，并明确指出。</td><td>每次“指出错误 + 说明依据”计 1 次。</td><td>这是强信号；画布如果让人更容易发现 AI 的漏洞，应体现在这里。</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="formula">有效纠正率 = C+ / (C+ + C− + B)
+报告时同时给绝对次数，不只用比率；4 人样本的比率很容易被 1 次事件放大。</div>
+
+  <h3>指标 4 · 换题迁移（次日 0–4 分）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:14%">项</th><th>定义</th></tr></thead>
+      <tbody>
+        <tr><td>任务</td><td>T3：表妹要不要报 1.2 万训练营；15 分钟；无工具、无模板。</td></tr>
+        <tr><td>评分</td><td><b>0</b> 泛泛建议；<b>1</b> 有建议无依据；<b>2</b> 建议 + 2 条依据，无改判信号；<b>3</b> 建议 + 证据 + 代价 + 信号 + 抓住 1 个脚注陷阱；<b>4</b> 3 分 + 抓住 2 个陷阱 + 提出更便宜的验证动作。</td></tr>
+        <tr><td>附加记录</td><td>“结构回忆 0–4”：能否不看笔记说出“约束/选择/证据/代价/信号”。能说出但没用上，记“知道但没做”；没用上也没说出，记“没迁移”。</td></tr>
+        <tr><td>判定线</td><td>至少 2/4 人达到 3 分，才算“这套体验留下了可迁移的东西”。这是守门线，不单独证明 B 更好。</td></tr>
+        <tr><td>因果限制</td><td>T3 在两种条件都做完之后，不能把迁移单独归因给 B。它回答“有没有留下东西”，不回答“是谁留下的”。要拆因果，需第二轮 B2/单独 A 组。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>指标 5 · 再用 / 付费意愿（行为优先，口头其次）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:16%">层</th><th>怎么测</th><th style="width:30%">判定线</th></tr></thead>
+      <tbody>
+        <tr><td>行为选择</td><td>次日给一个真实小任务，只能先选 A 或 B 一个开始；记录首选、首个动作、10 分钟内是否切换。</td><td>≥2/4 首选画布，且至少 1 人 10 分钟内不切换。</td></tr>
+        <tr><td>7 日真实使用</td><td>7 天后发 3 个问题：那个任务做了吗？用了哪个工具？画布/聊天各用了几次？</td><td>≥1 人真实用画布完成了一个任务；不算“打开过”。</td></tr>
+        <tr><td>口头意愿</td><td>价格阶梯 0/19/49/99 元/月；二选一“只能留聊天或画布”；推荐给一个具体的人。</td><td>≥1/4 接受 ≥19 元/月；推荐理由必须具体到人和场景。</td></tr>
+        <tr><td>常见误读</td><td colspan="2">把“愿意试用”当“愿意付费”；把“画布好看”当“会持续用”。行为选择与 7 日使用优先于口头评分。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note"><b>报告格式：</b>一页纸，先放 4 人逐人配对表，再放 5 个指标的小计，最后放 3 条原话与 3 个摩擦点。不要只放平均值；4 人样本的平均值会骗人。</div>
+</section>
+<section id="s5" class="print-field">
+  <div class="sec-head"><span class="sec-num">05</span><h2 class="sec-title">真假判断：四个闸门，一条指认测试</h2></div>
+  <p class="sec-sub">这一节是整套包的裁判规则。开测前两名编码员必须用同一段样例对齐；开测后不再改口径。否则最后会变成“谁声音大谁赢”。</p>
+
+  <h3>真判断的四个闸门</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>① 承诺</h4>
+      <p>说出一个明确的取舍或优先级：选 A 不选 B；先修 1/2/3，不修 4/5/6。不是“看情况”“都重要”“各有优劣”。</p>
+    </div>
+    <div class="card">
+      <h4>② 依据</h4>
+      <p>至少引用一条具体事实：材料里的数字、原话、脚注、截图证据；或明确标注为假设（“我假设每周能投入 10 小时”）。不是“我觉得”“大家都说”“前景很好”。</p>
+    </div>
+    <div class="card">
+      <h4>③ 代价</h4>
+      <p>说出放弃了什么，或接受了什么风险：放弃另一个选项的收益、接受无人监督、接受 12 周回本。不是“没有代价”“都差不多”。</p>
+    </div>
+    <div class="card">
+      <h4>④ 信号</h4>
+      <p>说出一个可观察的改判条件：时间 + 数量 + 事件。“如果 4 周内没有 2 个付费客户，我就换。”不是“如果效果不好再说”。</p>
+    </div>
+  </div>
+  <div class="formula">四项全过 = 真判断（计 1 次）
+过三项   = 弱判断（不计入主指标，单独记录）
+过两项及以下 = 伪判断
+四项全过，但指认测试 defend 不了 = 降级为伪判断（代笔）</div>
+
+  <h3>六种伪判断：现场最常出现的偷懒方式</h3>
+  <div class="grid3">
+    <div class="card red">
+      <span class="tag red">1 · 复述型</span>
+      <h4>把 AI 的话搬过来</h4>
+      <p class="small">“综合来看，A 更适合零基础，因为课程体系完整。”<br><b>缺：</b>哪条材料证明？代价是什么？什么情况下改？</p>
+      <p class="tiny">“按 P0/P1/P2 顺序修”也是复述标签，不是判断。</p>
+    </div>
+    <div class="card red">
+      <span class="tag red">2 · 清单型</span>
+      <h4>列了利弊，但不选</h4>
+      <p class="small">“A 有优点也有缺点，B 也是，要结合自身情况。”<br><b>缺：</b>承诺。没有取舍就没有判断。</p>
+    </div>
+    <div class="card red">
+      <span class="tag red">3 · 形容词型</span>
+      <h4>用评价词代替标准</h4>
+      <p class="small">“这个更重要、更关键、更有前景。”<br><b>缺：</b>可核对的标准。重要在哪里？挡住谁的动作？</p>
+    </div>
+    <div class="card red">
+      <span class="tag red">4 · 不可证伪型</span>
+      <h4>永远不会错</h4>
+      <p class="small">“如果效果好就继续，效果不好就调整。”<br><b>缺：</b>信号。“好”是多少？多久？谁说了算？</p>
+    </div>
+    <div class="card red">
+      <span class="tag red">5 · 事后合理化型</span>
+      <h4>先选，再挑证据</h4>
+      <p class="small">已经决定报 A，只引用 A 的宣传页，不读脚注里的退款条件。<br><b>缺：</b>对反证的处理。问他“什么证据会让你改”，答不出。</p>
+    </div>
+    <div class="card red">
+      <span class="tag red">6 · 代笔型</span>
+      <h4>纸上有，脑子里没有</h4>
+      <p class="small">成品写得很完整，但随机指一句问“为什么”，回答“AI 整理的，我不太清楚”。<br><b>缺：</b>指认测试。这是画布最危险的假象。</p>
+    </div>
+  </div>
+
+  <h3>指认测试：把“纸上有”变成“人真有”</h3>
+  <div class="card">
+    <ol class="steps">
+      <li><b>随机抽 2 句。</b>从最终成品里随机指两句（不是只挑画布上的卡；A 的聊天结论也抽）。</li>
+      <li><b>问三个问题。</b>“这句为什么这么写？”“删掉它，你的决定会变吗？”“如果现在给你一条相反的证据，你先改哪句？”</li>
+      <li><b>判 defend。</b>能说出依据 + 能说出改判方向 = defend；只说“AI 说的/感觉对/大家都这样” = 不 defend。</li>
+      <li><b>降级。</b>四项闸门全过、但指认测试不 defend 的，降级为“代笔型伪判断”，不计入真实判断。</li>
+    </ol>
+    <p class="small">A/B 用同样的抽句数量与提问顺序；不要把 B 的画布卡全抽一遍，也不要不抽 A 的聊天结论。</p>
+  </div>
+
+  <h3>对照例子：同一道题，真判断与伪判断差在哪</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:12%">任务</th><th style="width:44%">真判断（四项过）</th><th>伪判断（缺什么）</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="mono">T1</td>
+          <td>“我先给本地婚纱摄影店写 3 条样片脚本，收 300 元/条。依据是老板已经在朋友圈投 99 元修图广告，说明他愿意为获客花钱。代价是放弃做通用 AI 头像。如果 2 周内私信 20 家没有 1 家愿意见面，我就换切口。”</td>
+          <td>“我选 AI 绘画，因为我感兴趣，而且市场前景很好。”<br><span class="tiny">缺依据（谁付钱）、缺代价、缺信号。</span></td>
+        </tr>
+        <tr>
+          <td class="mono">T2</td>
+          <td>“我先修 02、03、06，不修 04。02 挡住读长文，03 让保存打乱版面，06 让连续建卡丢方向；04 的整组搬运可以用空白间距绕开。代价是分组体验继续差；如果 5 天后有 3 个用户抱怨分组，我就把 04 提前。”</td>
+          <td>“按 P0/P1/P2 顺序修。”<br><span class="tiny">缺承诺（没选具体三条）、缺代价、缺信号；只是复述标签。</span></td>
+        </tr>
+        <tr>
+          <td class="mono">T3</td>
+          <td>“我不建议她报。12,800 学费 + 1,200 软件费 = 14,000，超过她 1.5 万积蓄的 93%；‘平均月入 3 万’只来自 3 位自选学员；‘包接单’只给 3 个线索。代价是她可能错过系统训练。如果她能先找到 3 位真实学员，其中 2 位说接单收入超过学费，我就改建议。”</td>
+          <td>“看她自己，喜欢就报，不喜欢就不报。”<br><span class="tiny">缺承诺、缺依据、缺代价、缺信号。</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>纠正怎么判：只看“有没有说出 delta”</h3>
+  <div class="grid2">
+    <div class="card green">
+      <h4>有效纠正（计 C+）</h4>
+      <p class="small">“我原来以为 A 总价 6,800，看到第 2 页才发现还要另买 1,200 元软件；所以总成本改成 8,000，判断从 A 改成 C。因为 A 的回本周期从 8 周变成 12 周。”</p>
+      <p class="tiny">有原来的判断、有新证据、有改变后的判断、有原因。四项齐全才计。</p>
+    </div>
+    <div class="card red">
+      <h4>假纠正（计 C−）</h4>
+      <p class="small">“AI 把‘选 A’改成了‘选 C’，我觉得也行。”</p>
+      <p class="tiny">没有原来的判断、没有证据、没有原因；只是接受了改写。若成品里有、访谈 defend 不了，计“代笔”。</p>
+    </div>
+  </div>
+  <div class="warn"><b>被纠正常常是好事，但要分清方向：</b>用户被证据纠正，是学习；用户被 AI 带偏，是风险。两类都记录，不要合并成“纠正次数越多越好”。</div>
+
+  <h3>编码员 30 分钟对齐（开测前必做）</h3>
+  <ol>
+    <li>找一段 5 分钟的测试录像或一份样例成品，里面至少包含 3 个判断。</li>
+    <li>两名编码员独立按四闸门 + 指认测试判一遍，写下“真/弱/伪”和理由。</li>
+    <li>对答案：不一致的地方，回到“有没有承诺/依据/代价/信号”逐项对；不要争论“我觉得他懂了”。</li>
+    <li>把 3 个边界案例写进编码手册：一个真、一个弱、一个代笔。之后遇到类似案例照此判。</li>
+  </ol>
+</section>
+<section id="s6" class="print-field">
+  <div class="sec-head"><span class="sec-num">06</span><h2 class="sec-title">观察记录表：现场只记事实，不写解释</h2></div>
+  <p class="sec-sub">观察员只记“谁在几分几秒说了什么/做了什么”，不现场判“他懂了”。判断留给两名编码员，按 05 节规则独立判。</p>
+
+  <h3>事件码（贴在打印表右上角）</h3>
+  <div class="pill-row">
+    <span class="pill"><b>J1</b> 真判断</span><span class="pill"><b>Jw</b> 弱判断</span><span class="pill"><b>J0</b> 伪判断</span>
+    <span class="pill"><b>C+</b> 有效纠正</span><span class="pill"><b>C−</b> 假纠正</span><span class="pill"><b>B</b> 被带偏</span><span class="pill"><b>R</b> 用户纠正 AI</span>
+    <span class="pill"><b>S</b> 卡住 &gt;60 秒</span><span class="pill"><b>F</b> 工具故障</span><span class="pill"><b>Q</b> 提问</span><span class="pill"><b>P</b> 拍板/承诺</span><span class="pill"><b>T</b> 时间提醒</span><span class="pill"><b>X</b> 主持人提示/污染</span>
+  </div>
+
+  <h3>观察日志模板（含 8 条示例）</h3>
+  <div class="table-wrap">
+    <table id="obsTable">
+      <thead><tr><th style="width:9%">时间码</th><th style="width:7%">参与者</th><th style="width:6%">条件</th><th style="width:6%">任务</th><th style="width:6%">事件码</th><th style="width:30%">原话 / 动作</th><th style="width:12%">对应卡片 / 消息</th><th style="width:10%">初判</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">04:12</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">J1</td><td>“我先给本地婚纱摄影店写 3 条样片脚本，300 元一条；如果 2 周内 20 家没有 1 家愿意见面就换。”</td><td class="mono">卡 #3</td><td>真</td><td>四项齐全；等编码复核</td></tr>
+        <tr><td class="mono">07:30</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">Q</td><td>“AI 说这个市场很大，这个说法有依据吗？”</td><td class="mono">聊天</td><td>待判</td><td>正在核对 AI 的说法</td></tr>
+        <tr><td class="mono">09:05</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">C+</td><td>“我原来写 500 元，看到材料里同类报价 300 元，改成 300；因为我没有作品集。”</td><td class="mono">卡 #5</td><td>有效</td><td>说出 delta 与原因</td></tr>
+        <tr><td class="mono">12:40</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">F</td><td>双击空白后视野飞到 115%，找不到刚建的卡。</td><td class="mono">画布</td><td>已知问题</td><td>Issue-06；不计入 B 失败</td></tr>
+        <tr><td class="mono">15:20</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">J0</td><td>“我觉得 AI 头像更有前景，因为现在很多人做。”</td><td class="mono">卡 #7</td><td>伪</td><td>缺谁付钱、代价、信号</td></tr>
+        <tr><td class="mono">18:00</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">R</td><td>“AI 说这个工具免费，但脚注写只免首月；它说错了。”</td><td class="mono">聊天</td><td>用户纠正 AI</td><td>指出口径错误</td></tr>
+        <tr><td class="mono">20:10</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">X</td><td>主持人说“你可以先把证据画出来”。</td><td class="mono">—</td><td>污染</td><td>该任务不进主分析</td></tr>
+        <tr><td class="mono">22:30</td><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td class="mono">S</td><td>找连线入口超过 90 秒，最后放弃连线。</td><td class="mono">画布</td><td>卡住</td><td>记录是否影响判断产出</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="btn-row no-print">
+    <button class="btn primary" onclick="downloadCSV('obsTable','观察日志')">下载观察日志 CSV（逗号分隔表格文件）</button>
+    <button class="btn" onclick="addObsRows()">加 5 行空白</button>
+    <button class="btn" onclick="window.print()">打印本页</button>
+  </div>
+  <p class="tiny">CSV 带 UTF-8 BOM（字节顺序标记），Excel 直接打开不乱码。打印时建议 A4 横向；若只打印表格，先在浏览器打印预览里选择“仅当前页”。</p>
+
+  <h3>判断编码表（每个判断一行）</h3>
+  <div class="table-wrap">
+    <table id="codeTable">
+      <thead><tr><th style="width:7%">参与者</th><th style="width:5%">条件</th><th style="width:5%">任务</th><th style="width:28%">判断原句</th><th style="width:7%">承诺</th><th style="width:7%">依据</th><th style="width:7%">代价</th><th style="width:7%">信号</th><th style="width:8%">指认</th><th style="width:9%">最终判定</th><th>编码员</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td>“先给本地婚纱摄影店写 3 条样片脚本，300 元/条……”</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>真</td><td>A</td></tr>
+        <tr><td class="mono">P01</td><td class="mono">B</td><td class="mono">T1</td><td>“AI 头像更有前景，因为很多人做。”</td><td>✓</td><td>—</td><td>—</td><td>—</td><td>—</td><td>伪</td><td>A</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="btn-row no-print">
+    <button class="btn" onclick="downloadCSV('codeTable','判断编码')">下载判断编码 CSV</button>
+    <button class="btn" onclick="addCodeRows()">加 5 行空白</button>
+  </div>
+
+  <h3>每场结束后的 5 分钟数据检查</h3>
+  <ul class="check">
+    <li>录像时长与流程表对得上；A/B 条件标签没有写反。</li>
+    <li>最终成品可读；A 的聊天结论已复制，B 的 <span class="mono">.canvas</span> 与 <span class="mono">.meta.json</span> 都已导出。</li>
+    <li>指认测试至少抽了 2 句，逐字记录；没有只记“他懂了”。</li>
+    <li>所有主持人额外提示都标了 X；标 X 的任务不进入主分析。</li>
+    <li>文件名符合 <span class="mono">P01_T1_A_*</span>；没有姓名、学校、手机号等个人信息。</li>
+  </ul>
+</section>
+<section id="s7">
+  <div class="sec-head"><span class="sec-num">07</span><h2 class="sec-title">招募 3–5 人：要能代表“会纠结、会花钱”的新手</h2></div>
+  <p class="sec-sub">4 人是主样本，第 5 人做顺序校验或备用。不要招一屋子产品经理和画布重度用户；那会测出“工具熟练度”，不是“产品价值”。</p>
+
+  <div class="grid2">
+    <div class="card green">
+      <h3>必须满足（缺一不可）</h3>
+      <ul class="check">
+        <li>18–30 岁，专科/本科低年级，或非技术背景的转行者。</li>
+        <li>最近 3 个月有一个真实的“学什么/做什么/买什么”决定，纠结超过 3 天。</li>
+        <li>每周至少用 1 次 AI 聊天工具；能用中文说清自己的判断。</li>
+        <li>没用过 xh-draftboard，也没看过本产品的完整演示。</li>
+        <li>能参加明天 90 分钟 + 后天 30 分钟；同意录屏与匿名引用。</li>
+      </ul>
+    </div>
+    <div class="card accent">
+      <h3>配额（4 人怎么配）</h3>
+      <ul>
+        <li><b>2 人</b>：有过“AI 给了答案，但自己还是没想明白”的经历。</li>
+        <li><b>1 人</b>：日常主要用手机，电脑操作不快。</li>
+        <li><b>1 人</b>：偶尔用白板/思维导图/笔记软件，但不是重度用户。</li>
+        <li><b>0 人</b>：产品经理、设计师、咨询顾问、画布工具每日用户（除非作为第 5 人单独分析）。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>明确排除</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:32%">排除对象</th><th>原因</th></tr></thead>
+      <tbody>
+        <tr><td>团队成员、家属、看过内部演示的朋友</td><td>会照顾情面，不敢说“没用”。</td></tr>
+        <tr><td>Heptabase / Miro / Obsidian Canvas 每日用户</td><td>测的是画布熟练度，不是产品是否促发判断。</td></tr>
+        <tr><td>3 年以上产品/设计/咨询从业者</td><td>判断训练已经很强，容易 ceiling effect（天花板效应），看不出工具增量。</td></tr>
+        <tr><td>没有真实待办、只想“来看看”的人</td><td>T1 会变成角色扮演，判断没有代价。</td></tr>
+        <tr><td>无法接受录屏或匿名引用的人</td><td>没有过程数据，只能看成品，无法做指认测试。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>筛选脚本（电话/语音，5 分钟）</h3>
+  <div class="card">
+    <ol>
+      <li>“最近 3 个月，你有没有为一个‘学什么/做什么/买什么’的决定纠结超过 3 天？是什么决定？”<span class="small">（要有具体事件，不接受“经常纠结”）</span></li>
+      <li>“你平时用哪个 AI 聊天工具？最近一次用它做了什么？”<span class="small">（每周至少 1 次）</span></li>
+      <li>“有没有一次，AI 给了你一个看起来很完整的答案，但你自己还是没想明白？后来怎么处理的？”<span class="small">（配额用）</span></li>
+      <li>“你用过白板、思维导图或笔记软件吗？哪个？用它做什么？”<span class="small">（区分轻度/重度）</span></li>
+      <li>“明天能不能连续 90 分钟不看手机？后天能不能再给 30 分钟？”<span class="small">（不能的排除）</span></li>
+      <li>“你认识我们团队成员吗？看过这个画布的演示吗？”<span class="small">（认识的排除）</span></li>
+    </ol>
+    <p class="small">不要在筛选时介绍产品卖点，也不要说“我们在测画布是不是更好”；只说“在比较两种工作方式”。</p>
+  </div>
+
+  <h3>报酬与知情同意</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>报酬</h4>
+      <ul>
+        <li>第一天 90 分钟：120 元；第二天 30 分钟：50 元。</li>
+        <li>交通另报，实报实销；不设“表现好加钱”，避免讨好。</li>
+        <li>中途退出也按已参加时长付，不扣钱。</li>
+      </ul>
+      <p class="tiny">金额是建议，按当地兼职时薪调整；关键是“不与表现挂钩”。</p>
+    </div>
+    <div class="card">
+      <h4>同意书必须写清</h4>
+      <ul>
+        <li>目的：比较两种工作方式，不是考试。</li>
+        <li>录屏/录音范围；匿名化方式；只用于内部研究。</li>
+        <li>可随时退出、可要求删除某段录像。</li>
+        <li>原始数据保留 30 天，之后删除；报告只引匿名原话。</li>
+        <li>联系人、日期、签名。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>招募话术（不发产品介绍）</h3>
+  <div class="quote">
+    “我们在做一个关于‘人怎么用 AI 做决定’的小研究，想请你帮个忙。明天 90 分钟，后天 30 分钟，主要是做两个小任务、说说你的想法。不是考试，也没有标准答案。我们会录屏，只内部使用，名字会去掉。第一天 120 元，第二天 50 元。你最近有没有正在纠结的‘学什么/做什么/买什么’的决定？有的话更合适。”
+  </div>
+  <p class="small">不要提前说“画布”“提示词”“学习效果”这些词；否则参与者会猜你想听什么。</p>
+</section>
+<section id="s8" class="print-field">
+  <div class="sec-head"><span class="sec-num">08</span><h2 class="sec-title">明天可开测：今晚 3 小时 + 明天 1 天</h2></div>
+  <p class="sec-sub">按顺序勾。任何一项没打勾，不要开始；宁可改期，也不要用“差不多”的环境测出一个假结论。现场只打印前页的“精简包”，不要带 32 页完整文档进场地。</p>
+
+  <h3>今晚（T−1）清单</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:6%">✓</th><th style="width:8%">时间</th><th style="width:28%">动作</th><th>完成标准</th><th style="width:10%">负责人</th></tr></thead>
+      <tbody>
+        <tr><td>☐</td><td class="mono">18:00</td><td>锁定 4 人 + 1 备用；发同意书、日程、地址</td><td>4 人回复“确认”；同意书签好或电子确认；备用知道可能临时加入</td><td>招募</td></tr>
+        <tr><td>☐</td><td class="mono">18:30</td><td>打印 5 套任务卡、材料包、输出纸、观察表、编码表</td><td>每套 6 页；材料包有来源 URL 与抓取日期；无个人信息</td><td>主持</td></tr>
+        <tr><td>☐</td><td class="mono">19:00</td><td>预检 B：真实右栏 + 同一 Agent</td><td>能开画布、建卡、改字、连线、选中卡问 AI、保存、导出；无白屏</td><td>技术</td></tr>
+        <tr><td>☐</td><td class="mono">19:20</td><td>预检 A：同模型干净会话</td><td>能上传材料、追问、复制最终答案；无历史记录干扰</td><td>技术</td></tr>
+        <tr><td>☐</td><td class="mono">19:40</td><td>预检录制、计时器、充电、备份盘</td><td>录屏能同时录到屏幕与鼠标；计时器可见；备份盘可写</td><td>技术</td></tr>
+        <tr><td>☐</td><td class="mono">20:00</td><td>准备数据文件夹与命名标签</td><td><span class="mono">P01…P04</span> 各 6 个子文件位；命名规则打印贴在桌上</td><td>观察</td></tr>
+        <tr><td>☐</td><td class="mono">20:20</td><td>两名编码员对齐</td><td>同一段 5 分钟样例，独立判 3 个判断；分歧解决；边界案例写进手册</td><td>编码 A/B</td></tr>
+        <tr><td>☐</td><td class="mono">21:00</td><td>冻结判定线</td><td>把 00 节的“支持/部分支持/反驳/不确定”发到群里；之后不改</td><td>产品</td></tr>
+        <tr><td>☐</td><td class="mono">21:15</td><td>预演一遍 90 分钟流程</td><td>主持人照脚本走一遍；观察员记一次时间；不超 95 分钟</td><td>全体</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>明天现场：4 人单场地时间表</h3>
+  <div class="timeline">
+    <div class="item"><div class="time">08:30–09:00</div><b>场地与设备复查</b><span class="small">桌面只留任务纸、笔、水；关通知；录音录像开；A/B 两个窗口准备好。</span></div>
+    <div class="item"><div class="time">09:00–10:30</div><b>P01</b><span class="small">按 03 节 90 分钟流程；P01 先 A 后 B。</span></div>
+    <div class="item"><div class="time">10:30–10:45</div><b>整理 + 备份</b><span class="small">导出 P01；清空画布/会话；写 3 行异常记录。</span></div>
+    <div class="item"><div class="time">10:45–12:15</div><b>P02</b><span class="small">P02 先 B 后 A。</span></div>
+    <div class="item"><div class="time">12:15–13:30</div><b>午休</b><span class="small">不要讨论“谁表现好”；编码员不交流个案。</span></div>
+    <div class="item"><div class="time">13:30–15:00</div><b>P03</b><span class="small">P03 先 A 后 B（与 P01 同格，做重复）。</span></div>
+    <div class="item"><div class="time">15:00–15:15</div><b>整理 + 备份</b><span class="small">同上。</span></div>
+    <div class="item"><div class="time">15:15–16:45</div><b>P04</b><span class="small">P04 先 B 后 A（与 P02 同格，做重复）。</span></div>
+    <div class="item"><div class="time">16:45–17:30</div><b>当天封存</b><span class="small">全部导出；双备份；异常清单；不发分析结论；付酬。</span></div>
+  </div>
+  <div class="note"><b>两人并行版：</b>如果有两个安静房间和两名主持人，可 09:30–11:00 跑 P01/P02，13:30–15:00 跑 P03/P04；每个房间独立录音，避免互相听见。没有隔音就别并行。</div>
+
+  <h3>角色与最低配置</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:14%">角色</th><th>职责</th><th style="width:26%">最低配置</th></tr></thead>
+      <tbody>
+        <tr><td>主持人</td><td>读脚本、控时、只教操作、不提示思路</td><td>1 人，全程同一人</td></tr>
+        <tr><td>观察员</td><td>记时间码、原话、事件码、工具摩擦；不插话</td><td>1 人，不能兼主持人</td></tr>
+        <tr><td>技术</td><td>切换 A/B 环境、录制、导出、故障处理</td><td>可由观察员兼，但故障时要有第二人</td></tr>
+        <tr><td>编码员</td><td>按 05 节独立判真/伪/纠正</td><td>2 人，其中至少 1 人没参与主持</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>现场材料清单（逐项勾）</h3>
+  <div class="grid2">
+    <div class="card">
+      <ul class="check">
+        <li>同意书 5 份（含备用）</li>
+        <li>T1 任务卡 + 约束卡 5 套</li>
+        <li>T2 任务卡 + 一页问题表 5 套</li>
+        <li>T3 任务卡 + 招生页/脚注 5 套（第二天用，提前装袋）</li>
+        <li>输出纸（A/B 同一模板）20 张</li>
+      </ul>
+    </div>
+    <div class="card">
+      <ul class="check">
+        <li>观察日志表 10 张 + 编码表 10 张</li>
+        <li>计时器、录音笔/手机、备用电池</li>
+        <li>录屏软件已登录、存储路径已选</li>
+        <li>备份 U 盘/移动硬盘</li>
+        <li>报酬现金/转账二维码、签收表</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>开测前 60 秒环境检查</h3>
+  <div class="formula">□ 模型版本与昨天记录一致　　□ A 会话干净、无历史　　□ B 画布空白/只有锚点卡
+□ 右栏宽度与昨天一致　　□ 日间模式　　□ 通知关闭　　□ 录屏在录　　□ 计时器归零
+□ 任务纸正面朝下　　□ 参与者手机静音　　□ 主持人脚本在手</div>
+
+  <h3>停测规则（出现就停，不要硬做）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:30%">情况</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>B 出现新的白屏、丢卡、保存失败</td><td>立即停 B；保留现场；修好再约；本次不计入 B 的失败。</td></tr>
+        <tr><td>主持人给了思路提示</td><td>该任务标 X（污染），不进入主分析；继续流程，但报告里说明。</td></tr>
+        <tr><td>参与者明显疲惫/焦虑/身体不适</td><td>停；休息；必要时改期；不扣报酬。</td></tr>
+        <tr><td>超过 25 分钟仍不停</td><td>主持人强制停；按已写内容评分；记录“超时”。</td></tr>
+        <tr><td>参与者发现这是本团队产品并要求回避</td><td>尊重；改用匿名材料；或终止并付酬。</td></tr>
+        <tr><td>录屏/录音失败</td><td>停；确认备份；没有过程数据就不进入主分析，只能做补充访谈。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>当天封存与次日安排</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>当天 17:00 前</h4>
+      <ul class="check">
+        <li>4 人 × 2 任务 × 6 类文件全部导出。</li>
+        <li>双备份：本机 + 移动硬盘；文件名无姓名。</li>
+        <li>写 1 页“现场异常”：已知问题、新问题、主持人污染、时间超限。</li>
+        <li>编码员只备份、不讨论结论；避免提前形成偏见。</li>
+        <li>付酬、签收、感谢；提醒次日同一时间。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>次日 30 分钟</h4>
+      <ul class="check">
+        <li>同一主持人、同一房间；桌上只留 T3 纸和笔。</li>
+        <li>先做 T3（15 分钟），再做真实选择（10 分钟），最后付费意愿（5 分钟）。</li>
+        <li>真实选择前，把 A/B 选项卡片随机排序；记录顺序。</li>
+        <li>不提醒“用昨天的方法”；不说“画布/聊天哪个更好”。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>7 天后的一条消息（照发）</h3>
+  <div class="quote">
+    “嗨，上周那个小任务你后来做了吗？想跟你确认三件事：1）做了没有；2）用了聊天、画布，还是都没用；3）如果用了，哪一步最有用/最卡。回三句话就行，不用长。谢谢！”
+  </div>
+</section>
+<section id="s9">
+  <div class="sec-head"><span class="sec-num">09</span><h2 class="sec-title">判定辅助：把 4 个人的数填进去，先看方向</h2></div>
+  <p class="sec-sub">这不是自动裁判，只是把 00 节的判定线算一遍，防止事后凭印象改口径。最终结论仍要结合原话、录像和摩擦记录。</p>
+
+  <div class="card">
+    <div class="grid3">
+      <div>
+        <label class="small" for="toolLoss">B 工具操作损失时间占比（%）</label>
+        <input id="toolLoss" type="number" min="0" max="100" value="15" style="width:100%;padding:8px;border:1px solid var(--line2);border-radius:6px;background:var(--card);font-family:var(--mono)">
+      </div>
+      <div>
+        <label class="small" for="coderNote">编码员/备注</label>
+        <input id="coderNote" type="text" placeholder="如：A/B 双编码，P03 有 1 次污染" style="width:100%;padding:8px;border:1px solid var(--line2);border-radius:6px;background:var(--card);font-size:12px">
+      </div>
+      <div>
+        <label class="small">口径</label>
+        <p class="tiny" style="margin:0">真判断按 05 节四闸门；完成度 0–3；C+/C−/B 为次数；T3 为 0–4；WTP（付费意愿）为 0/19/49/99。</p>
+      </div>
+    </div>
+
+    <div class="table-wrap" style="margin-top:14px">
+      <table id="calcTable">
+        <thead><tr>
+          <th style="width:6%">人</th><th style="width:8%">A 真判断</th><th style="width:8%">B 真判断</th>
+          <th style="width:7%">A 完成</th><th style="width:7%">B 完成</th>
+          <th style="width:7%">A C+</th><th style="width:7%">B C+</th>
+          <th style="width:8%">A C−/B</th><th style="width:8%">B C−/B</th>
+          <th style="width:7%">T3</th><th style="width:9%">次日首选</th><th style="width:8%">WTP</th>
+        </tr></thead>
+        <tbody>
+          <tr data-p="P01">
+            <td class="mono">P01</td>
+            <td><input class="aJ" type="number" min="0" max="5" value="2"></td>
+            <td><input class="bJ" type="number" min="0" max="5" value="4"></td>
+            <td><input class="aC" type="number" min="0" max="3" value="2"></td>
+            <td><input class="bC" type="number" min="0" max="3" value="2"></td>
+            <td><input class="aCp" type="number" min="0" max="9" value="0"></td>
+            <td><input class="bCp" type="number" min="0" max="9" value="1"></td>
+            <td><input class="aF" type="number" min="0" max="9" value="0"></td>
+            <td><input class="bF" type="number" min="0" max="9" value="0"></td>
+            <td><input class="t3" type="number" min="0" max="4" value="3"></td>
+            <td><select class="reuse"><option value="A">聊天</option><option value="B" selected>画布</option></select></td>
+            <td><select class="wtp"><option value="0">0</option><option value="19" selected>19</option><option value="49">49</option><option value="99">99</option></select></td>
+          </tr>
+          <tr data-p="P02">
+            <td class="mono">P02</td>
+            <td><input class="aJ" type="number" min="0" max="5" value="3"></td>
+            <td><input class="bJ" type="number" min="0" max="5" value="3"></td>
+            <td><input class="aC" type="number" min="0" max="3" value="2"></td>
+            <td><input class="bC" type="number" min="0" max="3" value="3"></td>
+            <td><input class="aCp" type="number" min="0" max="9" value="1"></td>
+            <td><input class="bCp" type="number" min="0" max="9" value="1"></td>
+            <td><input class="aF" type="number" min="0" max="9" value="1"></td>
+            <td><input class="bF" type="number" min="0" max="9" value="1"></td>
+            <td><input class="t3" type="number" min="0" max="4" value="2"></td>
+            <td><select class="reuse"><option value="A" selected>聊天</option><option value="B">画布</option></select></td>
+            <td><select class="wtp"><option value="0">0</option><option value="19">19</option><option value="49" selected>49</option><option value="99">99</option></select></td>
+          </tr>
+          <tr data-p="P03">
+            <td class="mono">P03</td>
+            <td><input class="aJ" type="number" min="0" max="5" value="1"></td>
+            <td><input class="bJ" type="number" min="0" max="5" value="4"></td>
+            <td><input class="aC" type="number" min="0" max="3" value="1"></td>
+            <td><input class="bC" type="number" min="0" max="3" value="2"></td>
+            <td><input class="aCp" type="number" min="0" max="9" value="0"></td>
+            <td><input class="bCp" type="number" min="0" max="9" value="2"></td>
+            <td><input class="aF" type="number" min="0" max="9" value="1"></td>
+            <td><input class="bF" type="number" min="0" max="9" value="0"></td>
+            <td><input class="t3" type="number" min="0" max="4" value="3"></td>
+            <td><select class="reuse"><option value="A">聊天</option><option value="B" selected>画布</option></select></td>
+            <td><select class="wtp"><option value="0">0</option><option value="19">19</option><option value="49">49</option><option value="99" selected>99</option></select></td>
+          </tr>
+          <tr data-p="P04">
+            <td class="mono">P04</td>
+            <td><input class="aJ" type="number" min="0" max="5" value="3"></td>
+            <td><input class="bJ" type="number" min="0" max="5" value="2"></td>
+            <td><input class="aC" type="number" min="0" max="3" value="3"></td>
+            <td><input class="bC" type="number" min="0" max="3" value="2"></td>
+            <td><input class="aCp" type="number" min="0" max="9" value="2"></td>
+            <td><input class="bCp" type="number" min="0" max="9" value="1"></td>
+            <td><input class="aF" type="number" min="0" max="9" value="0"></td>
+            <td><input class="bF" type="number" min="0" max="9" value="2"></td>
+            <td><input class="t3" type="number" min="0" max="4" value="2"></td>
+            <td><select class="reuse"><option value="A" selected>聊天</option><option value="B">画布</option></select></td>
+            <td><select class="wtp"><option value="0" selected>0</option><option value="19">19</option><option value="49">49</option><option value="99">99</option></select></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="tiny" style="margin:6px 0 0">C− = 假纠正；B = 被带偏；两项合并填在“C−/B”列。A/B 两列都填次数，不要填比率。</p>
+    <div class="btn-row no-print">
+      <button class="btn primary" onclick="calcVerdict()">按判定线计算</button>
+      <button class="btn" onclick="resetCalc()">清空重填</button>
+      <button class="btn" onclick="downloadCSV('calcTable','评分汇总')">导出评分 CSV</button>
+    </div>
+    <div id="calcOut" class="calc-out">
+      <b>参考结论：</b>填完 4 人数据后点“按判定线计算”。这里预填的是演示数据，不是真实结果。
+    </div>
+  </div>
+
+  <h3>怎么读结果</h3>
+  <div class="grid2">
+    <div class="card">
+      <h4>先看逐人差，不要先看平均</h4>
+      <p class="small">4 人样本里，一个人差 3 条就能把平均拉高。先把 4 个“B − A”写在纸上：<span class="mono">+2 / 0 / +3 / −1</span> 这种形状比“平均 +1”有用。</p>
+    </div>
+    <div class="card">
+      <h4>再看输赢是不是同一类任务</h4>
+      <p class="small">若 B 只在 T1 赢，说明画布对“模糊想法”有用；只在 T2 赢，说明对“具体取舍”有用。两种定位完全不同，不要合并成“画布有用”。</p>
+    </div>
+  </div>
+  <div class="warn"><b>不要用这个计算器替代阅读原话。</b> 如果数字支持 B，但访谈里 3 个人都说“画布好看，但我还是听 AI 的”，应以访谈为准，判“假懂风险”。数字是护栏，不是判决书。</div>
+</section>
+<section id="s10">
+  <div class="sec-head"><span class="sec-num">10</span><h2 class="sec-title">附录：材料、访谈、同意书、结果模板</h2></div>
+  <p class="sec-sub">这一节是现场可直接照用的补充件。材料包的制作规则比“找三篇看起来像的文章”更重要。</p>
+
+  <h3>A · T2 材料包制作规则</h3>
+  <div class="card">
+    <p class="small">T2 的问题表已经来自仓库真实报告，不需要再找外部材料。若团队想换成“课程/机会”类具体任务，按下面的字段做，每个选项一页，禁止编造数字：</p>
+    <div class="grid2">
+      <div>
+        <ul>
+          <li>名称、提供方、来源 URL、抓取日期。</li>
+          <li>总价与付款节点；是否有分期、手续费。</li>
+          <li>时间投入：每周小时 × 周数；是否有出勤/作业要求。</li>
+          <li>前置条件：技能、设备、作品集、学历。</li>
+        </ul>
+      </div>
+      <div>
+        <ul>
+          <li>承诺的产出，以及“承诺”的精确含义（推荐？保证？口径？）。</li>
+          <li>退款/退出条件；截止时间；已开课怎么办。</li>
+          <li>至少 1 条第三方证据；至少 1 处隐藏成本。</li>
+          <li>一条“标题很好、脚注很坑”的说法，作为陷阱。</li>
+        </ul>
+      </div>
+    </div>
+    <p class="small">任何字段查不到，就写“未披露”。未披露本身是证据，不要替它补一个看起来合理的数字。</p>
+  </div>
+
+  <h3>B · 访谈提纲（10 分钟，逐字记录）</h3>
+  <div class="card">
+    <ol>
+      <li>“先指一句你写的判断：为什么这么写？删掉它，你的决定会变吗？”</li>
+      <li>“哪一句是你自己的判断？哪一句是 AI 给你的？你怎么分？”</li>
+      <li>“如果现在给你一条相反的证据，你先改哪一句？改成什么？”</li>
+      <li>“刚才有没有哪一刻你觉得‘我懂了’？那个‘懂’具体是什么？能复述一遍吗？”</li>
+      <li>“哪个地方最卡？是工具卡，还是脑子卡？”</li>
+      <li>“如果明天再做一次，你会先做什么？还会用同样的工具吗？”</li>
+      <li>“你觉得画布/聊天哪一个更让你敢下判断？为什么？”</li>
+      <li>“如果只能保留一个，你留哪个？会推荐给谁？”</li>
+    </ol>
+    <p class="tiny">不要问“你是不是觉得画布更好”；不要替参与者总结；不要在他答不出时给答案。</p>
+  </div>
+
+  <h3>C · 同意书要点（可复制到一页纸）</h3>
+  <div class="card tinted">
+    <p><b>研究目的：</b>比较两种使用 AI 的工作方式，改进产品；不是考试，不影响任何评价。</p>
+    <p><b>过程：</b>第一天约 90 分钟，做两个任务并访谈；第二天约 30 分钟，做一个新任务和选择；全程录屏/录音。</p>
+    <p><b>隐私：</b>录像只用于内部研究；报告中匿名引用；文件名不含姓名；原始数据保留 30 天后删除。</p>
+    <p><b>自愿：</b>可随时退出；可要求删除某段录像；退出仍按已参加时长付酬。</p>
+    <p><b>报酬：</b>第一天 120 元，第二天 50 元；交通实报实销；不与表现挂钩。</p>
+    <p><b>联系：</b>____（姓名/电话/邮箱）　　日期：____　　签名：____</p>
+  </div>
+
+  <h3>D · 结果一页纸模板（测完 48 小时内填）</h3>
+  <div class="card">
+    <div class="formula">结论：支持 / 部分支持 / 反驳 / 不确定
+一句话：____
+逐人配对（B − A 真判断）：P01 __　P02 __　P03 __　P04 __
+完成度：A __ / B __；下降人数：__
+有效纠正：A __ / B __；假纠正+被带偏：A __ / B __
+T3 ≥3：__ / 4；结构回忆 ≥3：__ / 4
+次日首选画布：__ / 4；7 日真实使用：__ / 4；WTP ≥19：__ / 4
+最强的 3 句原话：1) ____ 2) ____ 3) ____
+最痛的 3 个摩擦：1) ____ 2) ____ 3) ____
+下一步：修 ____；第二轮测 ____；不做什么：____</div>
+  </div>
+
+  <h3>E · 本包的来源与限制</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:30%">来源</th><th>用途</th><th style="width:20%">限制</th></tr></thead>
+      <tbody>
+        <tr><td><span class="mono">docs/adr/0005-positioning-write-protocol-and-xyflow-base.md</span></td><td>竞品结论、定位纠偏、基础能力及格线</td><td>原始双源竞品报告不在当前工作区；本包不重做盘点</td></tr>
+        <tr><td><span class="mono">docs/demo/v3.4-画布极致测试报告与配色建议.md</span></td><td>Issue-01～09 的现象与证据</td><td>测试日期 2026-12-16；修复状态以当前仓库为准</td></tr>
+        <tr><td><span class="mono">docs/demo/画布问题修复清单.md</span></td><td>问题优先级、验收项、已知边界</td><td>Issue-02～09 仍待处理；测试绕开，不代表已解决</td></tr>
+        <tr><td><span class="mono">test-vault/05-工程思维写作.canvas</span></td><td>“约束/选择/证据/代价/信号”的判断模板来源</td><td>这是教学样张，不是经实证的测量工具；本包把它当评分骨架</td></tr>
+        <tr><td><span class="mono">test-vault/skills/*.card.md</span></td><td>模糊澄清、双向论证、纠偏、收口的方法边界</td><td>本轮 B 条件不注入方法卡，留到 B2 再测</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warn"><b>样本限制：</b>4 人只能发现方向性信号与严重摩擦，不能证明普遍效果，也不能对外宣称“提升学习效果”。若要在对外材料里使用结论，至少做 6–8 人第二轮，并保留原始编码表与录像抽样。</div>
+
+  <h3>F · 七个“不要做”</h3>
+  <div class="grid2">
+    <div class="card red">
+      <ul>
+        <li>不要让 B 多 5 分钟“因为它更复杂”。</li>
+        <li>不要在 B 组说“你可以先画个图”。</li>
+        <li>不要把“版面整齐”当“判断清楚”。</li>
+        <li>不要只招 AI 重度用户。</li>
+      </ul>
+    </div>
+    <div class="card red">
+      <ul>
+        <li>不要用满意度代替真实判断数。</li>
+        <li>不要在看到数据后改判定线。</li>
+        <li>不要把已知 bug 算成 B 的产品失败。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="good">
+    <b>最后一句：</b>这个包不负责证明画布有价值，它负责让“没有价值”这件事尽早暴露。如果明天的结果是反驳，那不是失败，是省下了几个月往错方向加功能的成本。
+  </div>
+</section>
+<div class="footer">
+  <p>本包只引用仓库内可核验材料：<span class="mono">docs/adr/0005</span>、<span class="mono">docs/demo/v3.4-画布极致测试报告与配色建议.md</span>、<span class="mono">docs/demo/画布问题修复清单.md</span>、<span class="mono">test-vault/05-工程思维写作.canvas</span>。竞品原始双源报告不在当前工作区，本包不重做竞品盘点。</p>
+</div>
+</main>
+</div>
+<script>
+function printField() {
+  document.body.classList.add('field-print');
+  window.print();
+}
+window.addEventListener('afterprint', function () {
+  document.body.classList.remove('field-print');
+});
+
+const tocLinks = Array.from(document.querySelectorAll('#toc a'));
+
+function updateActiveNav() {
+  let current = tocLinks[0];
+  tocLinks.forEach((link) => {
+    const sec = document.querySelector(link.getAttribute('href'));
+    if (sec && sec.getBoundingClientRect().top <= 130) current = link;
+  });
+  tocLinks.forEach((link) => link.classList.toggle('active', link === current));
+}
+window.addEventListener('scroll', updateActiveNav, { passive: true });
+window.addEventListener('resize', updateActiveNav);
+updateActiveNav();
+
+function cellText(cell) {
+  const field = cell.querySelector('input, select, textarea');
+  if (field) return field.value;
+  return (cell.innerText || '').replace(/\s+/g, ' ').trim();
+}
+
+function downloadCSV(tableId, fileName) {
+  const table = document.getElementById(tableId);
+  if (!table) return;
+  const rows = Array.from(table.querySelectorAll('tr')).map((tr) =>
+    Array.from(tr.children).map((cell) => '"' + cellText(cell).replace(/"/g, '""') + '"').join(',')
+  );
+  const csv = '\ufeff' + rows.join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function addRows(tableId, count, cellCount) {
+  const tbody = document.querySelector('#' + tableId + ' tbody');
+  if (!tbody) return;
+  for (let i = 0; i < count; i++) {
+    const tr = document.createElement('tr');
+    for (let j = 0; j < cellCount; j++) tr.appendChild(document.createElement('td'));
+    tbody.appendChild(tr);
+  }
+}
+
+function addObsRows() { addRows('obsTable', 5, 9); }
+function addCodeRows() { addRows('codeTable', 5, 11); }
+
+function calcVerdict() {
+  const rows = Array.from(document.querySelectorAll('#calcTable tbody tr'));
+  let better = 0, worse = 0, compWorse = 0, t3pass = 0, reuseB = 0, wtp19 = 0;
+  let aCp = 0, bCp = 0, aF = 0, bF = 0;
+
+  rows.forEach((tr) => {
+    const get = (cls) => Number(tr.querySelector('.' + cls).value) || 0;
+    const aJ = get('aJ'), bJ = get('bJ');
+    if (bJ - aJ >= 2) better++;
+    if (bJ - aJ <= 0) worse++;
+    if (get('bC') < get('aC')) compWorse++;
+    if (get('t3') >= 3) t3pass++;
+    if (tr.querySelector('.reuse').value === 'B') reuseB++;
+    if (Number(tr.querySelector('.wtp').value) >= 19) wtp19++;
+    aCp += get('aCp'); bCp += get('bCp'); aF += get('aF'); bF += get('bF');
+  });
+
+  const aRate = (aCp + aF) ? aF / (aCp + aF) : 0;
+  const bRate = (bCp + bF) ? bF / (bCp + bF) : 0;
+  const toolLoss = Number(document.getElementById('toolLoss').value) || 0;
+  let verdict = '不确定 / 部分支持';
+  let reason = '看逐人差与任务类型：若 B 只在 T1 或只在 T2 更好，按“部分支持”处理；不要合并成“画布有用”。';
+
+  if (toolLoss > 30) {
+    verdict = '反驳（工具摩擦过重）';
+    reason = 'B 有超过 30% 的时间花在操作上，先修操作，再谈判断。';
+  } else if (better >= 3 && compWorse === 0 && t3pass >= 2) {
+    verdict = '支持';
+    reason = '满足预注册的支持线：至少 3 人 B−A≥2，完成度无人下降，至少 2 人 T3≥3。仍只代表这 4 人与这类任务。';
+  } else if (worse >= 3 || compWorse >= 2 || (bRate - aRate) >= 0.2 || t3pass < 2) {
+    verdict = '反驳';
+    reason = '触发预注册的反驳线：B 不优于 A 的人≥3，或完成度下降≥2 人，或假纠正率高出 20 个百分点，或 T3≥3 不足 2 人。';
+  }
+
+  const out = document.getElementById('calcOut');
+  out.innerHTML =
+    '<b>参考结论：' + verdict + '</b><br>' +
+    '明显更好（B−A≥2）：' + better + '/4　' +
+    'B 不优于 A：' + worse + '/4　' +
+    '完成度下降：' + compWorse + ' 人<br>' +
+    'T3≥3：' + t3pass + '/4　' +
+    '次日首选画布：' + reuseB + '/4　' +
+    'WTP≥19：' + wtp19 + '/4<br>' +
+    '假纠正率：A ' + Math.round(aRate * 100) + '% / B ' + Math.round(bRate * 100) + '%　' +
+    '工具损失：' + toolLoss + '%' +
+    '<p class="small" style="margin:8px 0 0">' + reason + '</p>';
+}
+
+function resetCalc() {
+  document.querySelectorAll('#calcTable input').forEach((input) => { input.value = 0; });
+  document.querySelectorAll('#calcTable select.reuse').forEach((select) => { select.value = 'A'; });
+  document.querySelectorAll('#calcTable select.wtp').forEach((select) => { select.value = '0'; });
+  document.getElementById('toolLoss').value = 15;
+  document.getElementById('calcOut').innerHTML = '<b>参考结论：</b>已清空。填完 4 人数据后点“按判定线计算”。';
+}
+</script>
+</body>
+</html>
