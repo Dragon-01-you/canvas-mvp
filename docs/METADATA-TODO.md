@@ -1,13 +1,26 @@
-# xh-draftboard · 元数据待填清单（必须人工，API 无权改）
+# xh-draftboard · 元数据待填清单
 
-> 为什么是人工：`description` / `topics` / `homepage` / 社交预览图都属 `administration:write`。
-> 当前令牌是 `ghu_` 前缀的 GitHub App 安装令牌，实测三种 PATCH 全部：
-> `403 Resource not accessible by integration`。
-> 同类项目 `jdevalk/skills`（112★）在它的 github-repo skill 里也写明：
-> 「these can't be set via files alone, remind the user to update the About section」。
-> **这不是我们工具的缺陷，是 GitHub 的权限设计。**
+> **2026-12-18 更新：授权已申请并返回成功，但旧会话令牌不热替换。**
+> 新会话拿到新令牌后，先跑下面这条，成功就用 API 改，不必人工填：
+>
+> ```bash
+> gh api -X PATCH repos/Dragon-01-you/xh-draftboard -f description="$(sed -n '/^```$/,/^```$/p' docs/METADATA-TODO.md | sed -n '2p')"
+> ```
+>
+> 判据：返回里有 `"description"` 即成功；返回 `403 Resource not accessible by integration`
+> 说明新令牌仍无 `administration:write`，此时再交给人工。
 
-打开：<https://github.com/Dragon-01-you/xh-draftboard/settings>
+## 背景
+
+`description` / `topics` / `homepage` / 社交预览图都属 GitHub 应用的
+`administration:write` 权限。旧会话令牌是 `ghu_` 前缀的 App 安装令牌，
+实测三种 PATCH 全部 403。
+
+同类项目 `jdevalk/skills`（112★）在它的 github-repo skill 里也写明：
+「these can't be set via files alone, remind the user to update the About section」。
+**这不是我们工具的缺陷，是 GitHub 的权限设计。**
+
+人工兜底入口：<https://github.com/Dragon-01-you/xh-draftboard/settings>
 
 ---
 
