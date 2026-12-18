@@ -2,6 +2,31 @@
   "name": "canvas-mvp-mcp-app",
   "version": "1.2.0",
   "description": "Local JSON Canvas MCP server and Antigravity right aux_pane MCP App workbench",
+  "keywords": [
+    "obsidian",
+    "obsidian-canvas",
+    "json-canvas",
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "local-first",
+    "whiteboard",
+    "infinite-canvas",
+    "knowledge-management",
+    "react-flow"
+  ],
+  "homepage": "https://github.com/Dragon-01-you/xh-draftboard#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dragon-01-you/xh-draftboard.git",
+    "directory": "mcp-canvas-app"
+  },
+  "bugs": {
+    "url": "https://github.com/Dragon-01-you/xh-draftboard/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "type": "module",
   "private": true,
   "scripts": {

@@ -1,89 +1,260 @@
-# XH-思维稿桌（xh-draftboard）· 独立教学与工作画布项目（唯一同步总设计 v1.1）
+![xh-draftboard 画布截图：一张讲透「工程思维写作」的思考画布，含 4 张矢量蓝图、6 张卡片与 4 条带标签的连线](assets/canvas-teaching.jpg)
 
-> **仓库身份**：`xh-draftboard`（XH-思维稿桌的仓库代号，代码与文档都从这里取最新版）· <https://github.com/Dragon-01-you/xh-draftboard>
-> **三层解耦入口**（换教法不必改软件）：
-> 1. **底层软件**：`mcp-canvas-app/` 只守物理安全与开放零件，不写死任何教学步骤；
-> 2. **极薄总控**：根目录 `DEFAULT-AGENT-PLAYBOOK.md`（默认智能体总控手册，`Harness`，智能体调度外壳）只定会话前检、按词匹配、模糊度路由与外部模型边界；
-> 3. **可替换方法卡**：`test-vault/skills/*.card.md`（`Method Card`，方法知识卡）每张自带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」，增删改卡片即可换教法。
+# XH-思维稿桌 · xh-draftboard
 
-> **通用主题定位**：只负责个人「输入 → **处理（左聊右画总工作台）** → 输出（沉淀至 Obsidian 资产知识库）」中的**处理**环节；覆盖学习理解、商业画布、内容创作三类场景。全部核心数据存为本地开放格式，不锁死在软件私有数据库里。
-> **本周可替换演示案例**：拿「普通人遇到收费白板或爱插嘴的 AI 工具 → 理清真实需求 → 选开放底座 → 判值不值得 → 只改最痛 20% 拿回主动权」跑通全流程并拍成首条口播演示。
+*Local-first thinking canvas for AI agents — JSON Canvas 1.0, Obsidian-compatible, permissioned MCP writes.*
 
----
+**给本地 AI 代理（Antigravity / Claude Code 等）的一张思考画布：文件留在你自己的文件夹里，AI 改之前要先过权限。**
 
-## 0. 常驻总目标锁与防嵌套铁律（防上下文压缩失忆）
+[中文](README.md) · [English](README_EN.md) · [定位](POSITIONING.md) · [信息架构](MESSAGE.md) · [文档索引](#文档索引)
 
-1. **当前顶层唯一总目标**：
-   - 在 `mcp-canvas-app/` 完成按 4 模块拆分的轻量 `MCP App`（挂载于 Antigravity 对话右侧 `aux_pane` 辅助栏位）开发与自动化全量验收；
-   - 在 `test-vault/01-实战测试画布.canvas` 用真实右侧画布跑通上述可替换案例，产出可录屏口播成品并回流复盘。
-2. **防嵌套红线（最多 2 层）**：
-   - 任何讨论、分支或白板结构最多只准向下嵌套 **2 层**（`V1` 仅打磨单一无限画布的极致手感，多文件子白板跳转移至 `V2`）；
-   - 开启任何新工具/新书/新分支前，必须先答 1 句：「它是否直接推动本周真实演示或测试产出？」答不出立刻挂起不追，回流到顶层总目标。
-3. **旁支隔离规则**：
-   - **Grok 云电脑模块化组件生产**：独立服务口播视觉组件拆解与复用库积累（见 [grok-minimal-design-alignment-prompt.md](docs/grok-minimal-design-alignment-prompt.md)），做完经审核入库或淘汰，**不干扰画布主线推进**。
-4. **定期复盘回流**：
-   - 每一段大对话结束或阶段切换时，必须同步更新本总设计并做一次「可复用资产检查」——只把真正在实战中用得上的方法/组件沉进对应目录，不把临时草稿直接当成定论。
+[![CI](https://github.com/Dragon-01-you/xh-draftboard/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragon-01-you/xh-draftboard/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-20%2B-brightgreen.svg)](#环境要求)
+[![Version](https://img.shields.io/badge/version-1.2.0-blue.svg)](mcp-canvas-app/package.json)
+[![Stars](https://img.shields.io/github/stars/Dragon-01-you/xh-draftboard?style=social)](https://github.com/Dragon-01-you/xh-draftboard)
 
 ---
 
-## 1. 已拍板的核心架构（`v1.1` · 见 `ADR 0004`，取代旧 `ADR 0003`）
+## 这是什么
 
-1. **写入安全与双轨存储（新 `A1`：本地 `MCP` 服务当唯一写者）**：
-   - 由本地 `MCP`（模型上下文协议）服务 `mcp-canvas-app/server.mjs` 作为 `.canvas` 的唯一写者；每次写盘校验原文件修改时间戳（`mtimeMs`），若已被外部（如 Obsidian）修改则**拒绝覆盖原文件**，自动另存 `原文件名.conflict.canvas` 并在顶部显示实色提示条「检测到外部修改 · 重新加载最新画布」。
-   - **元数据双轨存储**：标准节点/连线严格按 `JSON Canvas 1.0` 写入 `xxx.canvas`（零自定义扩展键）；无框模式、折线/弧线类型、轻量矢量笔迹等视觉扩展数据独立存放在同目录 `xxx.canvas.meta.json`，确保 Obsidian 打开保存都不丢失样式。
-2. **界面载体（新 `B1`：Antigravity 右侧 `MCP App` 轻量画布）**：
-   - 前端打包为自包含单文件 `dist/app.html` 挂载至右侧 `aux_pane`（`hideFloatingComposer: true`），源码按核心存储/布局/蓝图/侦探模块（`canvas-store` / `layout` / `blueprint` / `detective`）与画布视图层（`App.jsx`、`HomePage.jsx`、`LibraryPage.jsx`、`CardNode.jsx`、`StackNode.jsx`、`MediaNode.jsx`、`BlueprintNode.jsx`、`SheetModal.jsx`、`StackSheet.jsx`、`CloseoutModal.jsx`）及协议桥 `bridge.js` 解耦拆分，保住 `V2` 演进上限。
-   - 本地图片与 `.md` 笔记统一走应用专用 `MCP` 工具 `app_read_vault_asset` 安全代理读取（转 `Base64` 或文本），彻底绕开沙盒 `file://` 拦截并防路径穿越。
-   - 底层文件依然 100% 兼容原生 `Obsidian Canvas` 随时查看与长期沉淀。
-3. **验证顺序（先定 `Spec` → 开发与自动化初测 → 真人深度体感体验）**：
-   - 先落盘定稿规格说明书 `docs/spec/canvas-mvp-spec-v1.1.md`；
-   - 再锁死当前工作区派 `doubao` CLI 按规范实现，主 Agent 跑完构建、协议与双轨冲突测试并清零基础缺陷；
-   - 最后由芯火在右侧栏真实体验真题手感并回流迭代。
-4. **绝对静默与局部协同原则**：V1 默认完全静音，绝不自动插嘴；支持你在右侧框选 1–N 块发给 AI，模型只局部增量修改并在变更处亮起短暂克制橙色定位微光，绝不推翻整张版面。
+一张存在你电脑本地普通文件夹里、可以挂在任意支持 MCP 的 AI 代理旁边的**无限思考画布**。
 
----
+- **数据是开放文件**：标准 JSON Canvas 1.0 的 `.canvas`（Obsidian 原生能打开），样式与审批扩展另存同名 `.canvas.meta.json`；
+- **AI 写入有边界**：本地 MCP 服务是唯一写者，三档权限（完全开放 / 智能保护 / 逐步拦截）+ 节点锁定 + 改前审批 + 时间戳冲突拒写；
+- **教法不在代码里**：`DEFAULT-AGENT-PLAYBOOK.md` 是极薄总控，`test-vault/skills/*.card.md` 是带 `trigger` 的方法卡，增删改卡片即换教法。
 
-## 2. 已合流的三大规则底座（阶段 1 + 6 本新书总合流 + AFFiNE 极简借鉴）
+### 它能回答 5 个问题
 
-1. **设计工艺底座（已通过女娲 `15/15 ✓` 机检 + `v1.1` 磨砂与窄栏补丁）**：
-   - 双模黑白灰中性基底（日间暖灰纸底 `#F6F4F1` / 夜间深炭黑 `#0A0A0A`）+ 唯一克制强配色（橙 `#E8540F` / `#FF6B35`）；
-   - **光学纸面卡片**：多层微弱阴影 + 1px 极细半透边 + 悬停微抬 `2px`，彻底砍掉紫/红/绿整卡染色底；支持 2 档景深缩放（`< 0.55` 隐藏正文只留标题与图）与「无框标题/图片」混排；
-   - **轻磨砂玻璃同屏死守 `<= 2` 处**：只准「底部纯图标紧凑坞（总宽 `<= 360px`，18px 线性 SVG 图标 + 悬停提示，无常驻文字）」与「左侧可折叠画框目录」使用 `backdrop-filter`；二级菜单、顶部冲突提示条和所有卡片一律实色纯纸面 + 1px 细描边（对比度死守 `WCAG >= 4.5:1`）。
-2. **解题、防虚假精确与防废纸堆底座（`15/15 ✓` + 6 本书补丁）**：
-   - 开局 2 分钟 3 问（最近具体事件 / 可观察差别 / 现有替代与谁会受损），区分**合法模糊（边做边收敛）**与**偷懒模糊（当场逼出可判定 4 字段：`判据 / 口径 / 失效条件 / 重写触发点`）**；
-   - 底部工具坞自带 **「一键铺开 6 分区解题母版」**（`G0 导航条` + `区 1 问题与事实` → `区 2 诊断与切口` → `区 3 推演骨架` → `区 4 产出与行动` → `区 5 沉淀与批注`），硬上限：单卡 `<= 300` 字、全布 `<= 45` 张、全布 `<= 1` 张橙色定位焦点、连线按语义分流（主线折线 / 跨区联想与回头修正用轻弧线）；
-   - **区 5 入库闸门**：AI 只交候选骨架，必须由芯火本人改写签署四段卡（解决什么 / 机理 / 步骤 / 适用边界）＋ 过「下周哪个具体任务会用」闸门才进个人知识库。
-3. **单一暗线只读侦探引擎（对齐并收口至 `mcp-canvas-app`）**：
-   - 暗线只读侦探由 `mcp-canvas-app/src/core/detective.js` 唯一接管（100% 只读并写快照至 `.scratch/detective/watch-log.jsonl`），直接驱动底部工具坞最右侧的**暗线侦探状态灯**：
-   - 平时灰点静默，触发 4 条红线（`A1_右半偏科` / `A2_孤立卡>=5` / `A3_单卡>300字` / `A4_产出区空置`）时仅亮一颗克制橙点；点开抽屉展示最多 3 条带画布原文的追问。
-   - 原 `test-vault/detective_watch.py` 降级为阶段 2 历史归档脚本，日常运行时不再维护双套侦探逻辑。
+| # | 你会问 | 这里怎么答 |
+|:---:|---|---|
+| 1 | 本地 AI 能不能直接改我的画布？ | 能，但要过三档权限、节点锁定与改前审批（`mcp-canvas-app/server.mjs`） |
+| 2 | 数据存在哪、会不会锁死？ | 本地普通文件夹里的 `.canvas` 文件，Obsidian 随时打开，导出即目录 |
+| 3 | 换一套教学方法要改代码吗？ | 不用，改 `test-vault/skills/*.card.md` 方法卡即可 |
+| 4 | 只能用 Antigravity 吗？ | 任何支持 MCP 的宿主都能连；画布是单文件 `dist/app.html`（<1 MiB，零外链） |
+| 5 | AI 改乱了怎么办？ | 改前审批 + 30 步快照撤销 + 外部改动冲突拒写另存 `.conflict.canvas` |
 
----
+## 截图
 
-## 3. 项目文件地图（同步索引）
+| 日间 · 教学画布 | 夜间 · 同一张画布 |
+|---|---|
+| ![日间教学画布](assets/canvas-teaching.jpg) | ![夜间教学画布](assets/canvas-night.jpg) |
 
-- `README.md`：本文件（唯一同步总设计，含总目标锁与防嵌套红线）
-- `DEFAULT-AGENT-PLAYBOOK.md`：极薄 `Harness`（智能体调度外壳）总控手册，只定会话前检、按词匹配、模糊度路由与外部模型边界
-- `test-vault/skills/*.card.md`：可替换方法知识卡（`Method Card`），每张带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」
-- `AGENTS.md` / `GLOSSARY.md`：项目级代理规矩与领域术语表
-- `docs/adr/0001..0004`：架构决策记录（含最新 `0004-mcp-app-canvas-and-single-writer.md`）
-- `docs/spec/canvas-mvp-spec-v1.1.md`：定稿开发规格说明书（含 4 项工程补丁与验收标准）
-- `docs/grok-minimal-design-alignment-prompt.md`：给 Grok 的高工艺极简组件对齐与云电脑模块化生产提示词
-- `mcp-canvas-app/`：本地轻量 `MCP` 服务、4 模块画布前端源码与单文件构建产物 `dist/app.html`
-- `test-vault/01-实战测试画布.canvas`（及配套 `.canvas.meta.json`）：实战测试沙盒画布（`test-vault/detective_watch.py` 为阶段 2 离线归档脚本）
-- `.scratch/nuwa-distill/` & `.scratch/book-deep-read/`：阶段 1 蒸馏包与 6 本新书精读全量报告
-- `.scratch/detective/watch-log.jsonl`：暗线只读侦探统一观察日志
+![混合画布：文本卡、图片卡、长文卡、分组框、待拍板卡](assets/canvas-lab.jpg)
 
----
+真实运行截图，画布文件是 `test-vault/05-工程思维写作.canvas` 与修复测试用的混合画布。
 
-## 4. v1.2 交互补丁（2026-12-12 落地）
+## 目录
 
-1. **远景可读**：`App.jsx` 与 `canvas-model.js` 把缩放同步写进 `--scale`；`.zoom-mid` / `.zoom-far` 按三档景深逐级退噪并按反比锁住可读字号，22%–35% 全览时标题与分区名仍清晰可读；左侧目录点分区改成按视口算倍率左上对齐飞移。
-2. **草稿态**：新建卡片与无框标题先只进编辑弹窗，点「保存」才写入画布与历史；取消、关闭、点遮罩、按 `Esc` 全部零残留。
-3. **端口连线**：非分组卡片四边中点各一枚 `8px` 端口，悬停淡入，按住拖出实时虚线预览，落到另一张卡即按当前线路类型建边；连线模式起点卡加 `.link-source` 橙描边。
-4. **分组防误捞**：顶部 `.group-header` 拖拽条带框内卡片一起走；框边与角落只挪框本身；右下角 `.group-resize` 改宽高；双击标题条才改名。新建分组改为鼠标拖出矩形（最小 `200×140`）。
-5. **框选复位**：一次框选松手后自动切回选择模式，不再长期卡在框选态。
-6. **画笔**：细 `2px` / 中 `4px` / 荧光 `14px×0.28`，深炭、克制橙、暖黄荧光三色；笔迹按二次贝塞尔中点平滑，带 `opacity` 存进 `meta.annotations`。
-7. **拖文件进画布**：新增应用专用工具 `app_import_asset`（图片 `4 MiB` / 文本 `1 MiB` / 短视频 `15 MiB`，文件名清洗防穿越、重名加时间戳）；`app_read_vault_asset` 支持 `.mp4/.webm` 转 `data:video/...`；图片进无框图、文本进纸面文件卡、短视频卡内可直接播放；编辑器取消 `2000` 字硬截断，非区 5 文本卡超 `300` 字只给温和提示。
-8. **保存与文件**：右上新 `#save-status` 三态微标（已同步 / 保存中… / 点此立即存）与 `#btn-files` 实色菜单（`app_list_canvases` 切画布、新建空白画布、导出 `.canvas`、`app_open_vault_folder` 打开本地文件夹）；`30` 步快照历史支持 `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`。
-9. **验收**：`npm test` 共 `14` 组断言全绿（原 `9` 组 + 导入 / 短视频 / 画布清单 `5` 组），全程在 `%TEMP%` 沙盒运行；`dist/app.html` 355.2 KiB、零外链；`backdrop-filter` 仍只有 `2` 处。
+- [这是什么](#这是什么)
+- [截图](#截图)
+- [快速开始](#快速开始)
+- [工作原理](#工作原理)
+- [技术实现](#技术实现)
+- [对比同类项目](#对比同类项目)
+- [实际案例](#实际案例)
+- [常见问题](#常见问题)
+- [路线图](#路线图)
+- [参与贡献](#参与贡献)
+- [已知限制](#已知限制)
+- [文档索引](#文档索引)
+- [许可](#许可)
+
+## 快速开始
+
+### 环境要求
+
+| 依赖 | 版本 | 说明 |
+|---|---|---|
+| Node.js | ≥ 20 | 运行本地 MCP 服务与构建脚本 |
+| npm | ≥ 10 | 安装依赖（`npm ci`） |
+| 一个支持 MCP 的宿主 | — | Antigravity（右侧 aux_pane）、Claude Code、Cursor 等 |
+
+### 三步上手
+
+```bash
+# 1. 安装依赖，跑通 75 组冒烟断言
+cd mcp-canvas-app
+npm ci
+npm test
+
+# 2. 启动本地 MCP 服务（画布唯一写者）
+node server.mjs --root ../test-vault
+
+# 3. 重新构建单文件画布（可选；产物 dist/app.html 约 868 KiB，零外链）
+npm run build
+```
+
+在宿主里登记这个 MCP 服务（路径换成你的绝对路径）：
+
+```json
+{
+  "mcpServers": {
+    "xh-draftboard": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/xh-draftboard/mcp-canvas-app/server.mjs",
+        "--root", "/absolute/path/to/your-vault"
+      ]
+    }
+  }
+}
+```
+
+`--root` 指向你的画布目录，不给就默认用仓库里的 `test-vault/`。不想接宿主，也可以直接用浏览器打开 `mcp-canvas-app/dist/app.html` 独立预览（只读，写入需要宿主凭证）。
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    H["MCP 宿主<br/>Antigravity / Claude Code 等"] <--> S["本地 MCP 服务 server.mjs<br/>唯一写者 · 权限判定 · 冲突检测"]
+    S <--> C["xxx.canvas<br/>标准 JSON Canvas 1.0"]
+    S <--> M["xxx.canvas.meta.json<br/>样式 · 权限档 · 审批记录"]
+    S --> A["dist/app.html<br/>单文件画布（React + @xyflow/react）"]
+    C -. "Obsidian 原生可开" .-> O["Obsidian"]
+```
+
+| 层 | 是什么 | 文件 |
+|---|---|---|
+| 底层软件 | 只守物理安全与开放零件，不写死教学步骤 | `mcp-canvas-app/` |
+| 极薄总控 | 会话前检、按词匹配、模糊度路由、外部模型边界 | `DEFAULT-AGENT-PLAYBOOK.md` |
+| 可替换方法卡 | 每张带 `trigger` 与「解决什么 / 怎么做 / 适用边界」 | `test-vault/skills/*.card.md` |
+
+**三档写入权限**（顶部胶囊随时切换）：
+
+| 档位 | 手写 / 锁定节点 | 改、移、删旧卡 | 空白区新增 |
+|---|---|---|---|
+| 完全开放 | 可改，可一键撤销 | 直接落位 | 直接落位 |
+| 智能保护（默认） | 禁碰 | 先预览审批 | 放行，可撤销 |
+| 逐步拦截 | 禁碰 | 每步先确认 | 每步先确认 |
+
+## 技术实现
+
+| 技术 | 用途 |
+|---|---|
+| Node.js + `@modelcontextprotocol/sdk` | 本地 stdio MCP 服务（17 个工具）与 MCP App 资源 |
+| `@modelcontextprotocol/ext-apps` | 宿主侧栏挂载与双向同步 |
+| React 18 + `@xyflow/react` | 无限画布、节点、连线、缩放 |
+| `esbuild` | 打包成单文件 `dist/app.html`（零外链，< 1 MiB） |
+| JSON Canvas 1.0 | 画布文件格式，Obsidian 原生兼容 |
+| 冒烟断言脚本 | `mcp-canvas-app/test/smoke.test.mjs`，75 组断言，全程在临时目录跑 |
+
+## 对比同类项目
+
+| 能力 | xh-draftboard | Obsidian Canvas | Heptabase | Miro |
+|---|:---:|:---:|:---:|:---:|
+| 本地普通文件夹 / 开放格式 | ✅ JSON Canvas 1.0 | ✅ | ❌ 云端 | ❌ 云端 |
+| AI 通过 MCP 读写同一份画布 | ✅ | ❌ 无官方接口 | ⚠️ 云端 AI | ⚠️ 有 AI，无写入授权 |
+| AI 写入审批 / 节点锁定 | ✅ 三档权限 | ❌ | ❌ | ❌ |
+| 方法卡可替换（改教法不改代码） | ✅ | ❌ | ❌ | ❌ |
+| 多人实时协作 | ❌ | ❌ | ⚠️ | ✅ |
+| 移动端 / 云同步 | ❌ | ⚠️ | ✅ | ✅ |
+| 成熟度 | 🚧 开发中 v1.x | ✅ 多年 | ✅ | ✅ |
+
+## 实际案例
+
+`test-vault/05-工程思维写作.canvas` 是一张完整教学样张：把「我觉得」改写成「约束下的选择」。
+
+画布文件就是下面这样的 JSON Canvas 1.0（节选）：
+
+```json
+{
+  "nodes": [
+    { "id": "b_overview", "type": "text", "x": 36, "y": 36, "width": 864, "height": 298,
+      "text": "<svg viewBox=\"0 0 1040 360\" ...>" }
+  ],
+  "edges": [
+    { "id": "e_overview_case", "fromNode": "b_overview", "fromSide": "bottom",
+      "toNode": "b_case", "toSide": "top", "toEnd": "arrow", "label": "拿一个真实选择来量" }
+  ]
+}
+```
+
+- 4 张内联 SVG 矢量蓝图（总图 / 案例板 / 改写板 / 自检表）+ 6 张卡片 + 4 条带标签的连线 + 1 个分组框；
+- 11 个节点、1 张待拍板前沿卡、1 张 363 字范文长文卡（双击进居中纸面读全文）；
+- 夜间模式下 0 个写死白底的矩形，线字自动跟主题变色；
+- 另有 `test-vault/01-实战测试画布.canvas` 与 4 张方法卡（模糊需求澄清 / 双向钢人论证 / 报错三层纠偏 / 撤助重做与收口）。
+
+## 常见问题
+
+<details>
+<summary>它和 Obsidian 是什么关系？</summary>
+
+画布文件是标准 JSON Canvas 1.0，Obsidian 可以直接打开、拖动、保存。扩展样式存在同目录的 `.canvas.meta.json`，Obsidian 保存 `.canvas` 不会把它们删掉。
+</details>
+
+<details>
+<summary>AI 真的会改我的东西吗？</summary>
+
+默认「智能保护」：手写内容与已锁定节点禁碰；改、移、删旧卡必须先预览审批；空白区新增放行且可撤销。每次写入都带 `expectedMtimeMs`，文件被外部改过就拒写并另存 `.conflict.canvas`。
+</details>
+
+<details>
+<summary>数据存在哪？</summary>
+
+就在你指定的 `--root` 目录里：`xxx.canvas` + `xxx.canvas.meta.json` 成对出现。没有账号，没有云数据库，MCP 服务只在本机跑 stdio。
+</details>
+
+<details>
+<summary>支持哪些 AI 宿主？</summary>
+
+任何支持 MCP 的宿主都能连 `server.mjs`。交互式画布（MCP App）目前挂在 Antigravity 右侧 `aux_pane`；`dist/app.html` 也可以直接打开做只读预览。
+</details>
+
+<details>
+<summary>为什么叫 xh-draftboard？</summary>
+
+XH = 芯火（作者代号），draftboard = 稿桌。仓库名 `xh-draftboard`，产品名「XH-思维稿桌」，两者指同一个项目。
+</details>
+
+<details>
+<summary>现在能日常用了吗？</summary>
+
+开发中（v1.2.0）。核心链路已跑通：MCP 读写、三档权限、双轨存储、方法卡、知识卡片收口与回退、75 组断言。还没做完的见[路线图](#路线图)。
+</details>
+
+## 路线图
+
+- [x] 本地 MCP 服务 + 双轨存储（`.canvas` + `.canvas.meta.json`）
+- [x] 三档权限 / 节点锁定 / 改前审批 / 冲突拒写
+- [x] React + `@xyflow/react` 画布，单文件 < 1 MiB、零外链
+- [x] 方法卡机制：`DEFAULT-AGENT-PLAYBOOK.md` + 4 张默认卡
+- [x] 知识卡片库页、收口成卡、30 步快照与回退
+- [x] 教学样张：工程思维写作
+- [x] CI：Node 20 / 22 矩阵 + 75 组冒烟断言
+- [ ] 大长文件全文读取入口
+- [ ] 分组框真容器
+- [ ] 蓝图节点语义缩放
+- [ ] 自由画笔 / 墨迹层（方案待选）
+- [ ] 配色系统替换（Flexoki 映射）
+- [ ] 英文界面
+- [ ] V2：多文件子白板跳转
+- [ ] 一键安装的分发方式（npm / 单文件下载）
+
+## 参与贡献
+
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。改完代码先在 `mcp-canvas-app/` 里跑 `npm test`（75 组断言，全部在临时目录跑，不会碰 `test-vault/`）。
+
+## 已知限制
+
+- 没有多人实时协作、云同步与移动端；
+- 需要本机装 Node 20+，要跑命令行；
+- 交互式画布目前只验证过 Antigravity 的 `aux_pane` 宿主；
+- 界面文字目前只有中文；
+- 项目仍在 v1.x，接口与文件格式可能微调。
+
+## 文档索引
+
+- [定位（POSITIONING.md）](POSITIONING.md)：给谁、替代谁、凭什么
+- [信息架构（MESSAGE.md）](MESSAGE.md)：一句话、三根支柱、六条异议
+- [内部总设计（原 README）](docs/design/MASTER-DESIGN.md)：总目标锁、架构拍板、v1.2 交互补丁
+- [架构决策记录](docs/adr/)：0001–0005
+- [领域术语表](GLOSSARY.md)
+- [默认智能体总控手册](DEFAULT-AGENT-PLAYBOOK.md)
+- [开发规格](docs/spec/canvas-mvp-spec-v1.1.md)
+- [修复记录与教学样张说明](docs/demo/v3.4-修复记录与教学样张说明.md)
+- [给 AI 的机器入口（llms.txt）](llms.txt)
+
+## 许可
+
+[MIT](LICENSE) © 2026 Dragon-01-you
