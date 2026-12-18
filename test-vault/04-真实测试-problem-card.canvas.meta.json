@@ -127,6 +127,55 @@
         "kind": "ai",
         "ref": "patch_canvas_nodes"
       }
+    },
+    "pc_review": {
+      "role": "evidence",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_correction": {
+      "role": "evidence",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_lost": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_next": {
+      "role": "draft",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_blocker": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_method_text": {
+      "role": "card",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_teach": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
     }
   },
   "edgesMeta": {},

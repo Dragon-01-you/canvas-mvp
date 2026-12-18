@@ -161,6 +161,69 @@
       "width": 320,
       "height": 150,
       "text": "## 失败尝试：独立浏览器代理\n它的沙箱连不到本机 4173；改用本机 Chrome 的 DevTools 协议做实测。"
+    },
+    {
+      "id": "pc_review",
+      "type": "text",
+      "x": 1580,
+      "y": 880,
+      "width": 320,
+      "height": 150,
+      "text": "## 两轴代码审查\nStandards 与 Spec 并行跑；真缺陷 3 个：导出零转义、清空后残留保存、测试脚本 Windows 跑不了。"
+    },
+    {
+      "id": "pc_correction",
+      "type": "text",
+      "x": 1940,
+      "y": 880,
+      "width": 320,
+      "height": 150,
+      "text": "## 更正：上面数字写错了\n「schema 6 / markdown 5」实际是 8 / 3；机器人改不了自己写的卡，只能在这张更正。"
+    },
+    {
+      "id": "pc_lost",
+      "type": "text",
+      "x": 2300,
+      "y": 650,
+      "width": 320,
+      "height": 150,
+      "text": "## 丢失了什么\ngrill 两轮追问没人在场，全是 Agent 自答；「清空按钮该不该有」这类取舍，一次都没人点头。"
+    },
+    {
+      "id": "pc_next",
+      "type": "text",
+      "x": 3000,
+      "y": 420,
+      "width": 320,
+      "height": 150,
+      "text": "## 下一轮该重构什么\n先把六格从写死的常量抽成可换的提问模板，再给 problem-card 一个真入口。"
+    },
+    {
+      "id": "pc_blocker",
+      "type": "text",
+      "x": 3000,
+      "y": 650,
+      "width": 320,
+      "height": 150,
+      "text": "## 最卡的一步\n不是写代码，是往画布写：单卡 120 字、单轮 5 张、改旧卡要人批，长判断只能拆碎。"
+    },
+    {
+      "id": "pc_method_text",
+      "type": "text",
+      "x": 2660,
+      "y": 420,
+      "width": 320,
+      "height": 150,
+      "text": "## 方法卡（文字版）\ntest-vault/skills/01-模糊需求澄清.card.md；file 节点在 standalone 宿主里显示成空框，这里补一份能读的。"
+    },
+    {
+      "id": "pc_teach",
+      "type": "text",
+      "x": 1220,
+      "y": 650,
+      "width": 320,
+      "height": 150,
+      "text": "## 教学分支：这套流程怎么讲\n先六格再动手；每步留一张可复核的卡；谁说做了什么，看 log.md 的「机器人」标记。"
     }
   ],
   "edges": [
@@ -307,6 +370,69 @@
       "toSide": "top",
       "toEnd": "arrow",
       "label": "换路"
+    },
+    {
+      "id": "e_dev_rev",
+      "fromNode": "pc_tdd_dev",
+      "toNode": "pc_review",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "两轴审查"
+    },
+    {
+      "id": "e_tdd_cor",
+      "fromNode": "pc_tdd",
+      "toNode": "pc_correction",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "数字更正"
+    },
+    {
+      "id": "e_res_lost",
+      "fromNode": "pc_result",
+      "toNode": "pc_lost",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "丢了什么"
+    },
+    {
+      "id": "e_md_next",
+      "fromNode": "pc_method",
+      "toNode": "pc_next",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "下一轮"
+    },
+    {
+      "id": "e_next_bl",
+      "fromNode": "pc_next",
+      "toNode": "pc_blocker",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "最卡"
+    },
+    {
+      "id": "e_md_mt",
+      "fromNode": "pc_method",
+      "toNode": "pc_method_text",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "补文字版"
+    },
+    {
+      "id": "e_un_teach",
+      "fromNode": "pc_understand",
+      "toNode": "pc_teach",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "教学"
     }
   ]
 }
