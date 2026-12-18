@@ -20,6 +20,13 @@ const FIELDS = [
     rows: 4,
   },
   {
+    key: "understanding",
+    label: "我的理解",
+    hint: "用你自己的话解释这一套背后的原因、关键取舍，或这次碰壁后真正明白的判断",
+    rows: 4,
+    optional: true,
+  },
+  {
     key: "howTo",
     label: "怎么做",
     hint: "你真的走了一遍的步骤：先做哪步、哪步卡住、怎么绕过去。",
@@ -57,6 +64,7 @@ const REVISION_FIELDS = [
 const BLANK = {
   title: "",
   whatSolved: "",
+  understanding: "",
   howTo: "",
   boundary: "",
   thisRoundLayer: "",
@@ -98,6 +106,19 @@ export function CloseoutModal({
     setRolling(false);
   }, [open, defaultTitle]);
 
+  useEffect(() => {
+    if (!open || typeof onClose !== "function") return undefined;
+    const onKey = (event) => {
+      if (event.key !== "Escape") return;
+      if (event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const update = (key, value, label) => {
@@ -109,6 +130,12 @@ export function CloseoutModal({
   const submit = () => {
     const next = {};
     for (const field of FIELDS) {
+      const value = String(form[field.key] || "").trim();
+      // 「我的理解」可以先留空快速收口；只要写了就照常过占位词检测。
+      if (!value) {
+        if (!field.optional) next[field.key] = messageOf(field.label, "空白");
+        continue;
+      }
       const hit = findPlaceholderHit(form[field.key]);
       if (hit) next[field.key] = messageOf(field.label, hit);
     }
@@ -121,6 +148,7 @@ export function CloseoutModal({
     const payload = {
       title: form.title.replace(/\s+/g, " ").trim(),
       whatSolved: form.whatSolved.trim(),
+      understanding: form.understanding.trim(),
       howTo: form.howTo.trim(),
       boundary: form.boundary.trim(),
     };
@@ -170,7 +198,7 @@ export function CloseoutModal({
         <p className="modal-lead">
           {isRevision
             ? "这次是修订：先写清「这圈加了哪一层」，旧版会整份只读归档，主卡以新版本号写回。"
-            : "三栏只由你写。写不下去就先去画布上把那一步跑完，回头再收口。"}
+            : "内容只由你写。「我的理解」可以先留空，写了就随版本一起留档；写不下去就先去画布上把那一步跑完，回头再收口。"}
         </p>
 
         {FIELDS.map((field) => (
@@ -184,7 +212,7 @@ export function CloseoutModal({
                 className="modal-area"
                 rows={field.rows}
                 value={form[field.key]}
-                placeholder={`${field.label}（本人填写）`}
+                placeholder={field.optional ? `${field.label}（可留空，本人填写）` : `${field.label}（本人填写）`}
                 onChange={(event) => update(field.key, event.target.value, field.label)}
               />
             ) : (

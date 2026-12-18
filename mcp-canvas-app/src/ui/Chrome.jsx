@@ -41,7 +41,10 @@ export function TopLeft({ canvasName, anchorQuestion, saveState, onBack, onOpenF
       </button>
       <div className="title-block">
         <span className="title-main" title={canvasName}>{canvasName}</span>
-        <span className="title-sub" title={anchorQuestion}>{anchorQuestion}</span>
+        <span className="title-sub" title={anchorQuestion}>
+          <em className="anchor-tag" title="问题卡是画布起点锚点：受保护，不可误进普通文件夹">问题锚点</em>
+          {anchorQuestion}
+        </span>
       </div>
       <span className="divider" aria-hidden="true" />
       <button type="button" className="save-pill" data-state={state} title="点一下立即写盘" onClick={onSaveNow}>

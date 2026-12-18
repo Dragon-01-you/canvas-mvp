@@ -60,6 +60,8 @@ import {
   placeRelativeSlot,
   autoSides,
   snap8,
+  planSpineLayout,
+  planMindmapLayout,
 } from "./src/core/layout.js";
 import { analyzeCanvas, formatGrowthLogEntry } from "./src/core/detective.js";
 
@@ -106,17 +108,17 @@ const HOST_APP_TOKEN = crypto.randomBytes(32).toString("hex");
 /** 凭证说明：界面桥接层自动附带，外部通道拿不到。 */
 const APP_TOKEN_DESC = "宿主界面一次性凭证，由界面桥接层自动附带；外部通道不提供";
 
-/** 蓝图（矢量原理图）正文的安全上限：豁免单卡 120 字预算，但绝不无限放行。 */
+/** 蓝图（矢量原理图）正文的安全上限：豁免单卡 800 字预算，但绝不无限放行。 */
 const BLUEPRINT_CHAR_LIMIT = 20000;
 
 /** 机器人不得通过节点补丁改写的字段：锁卡、来源、权限与决策标记都归人。 */
 const ROBOT_PROTECTED_META_KEYS = Object.freeze([
   "locked", "origin", "permissionMode", "recommended",
-  "frontierStatus", "archiveTier", "foldedGroupId", "verifiedAt",
+  "frontierStatus", "archiveTier", "foldedGroupId", "verifiedAt", "humanEdited",
 ]);
 
 /** 服务端硬预算：提示词只是建议，这里是真正拦得住的那道闸。 */
-const HARD_BUDGET = Object.freeze({ maxCards: 5, maxConclusions: 2, maxCharsPerCard: 120 });
+const HARD_BUDGET = Object.freeze({ maxCards: 24, maxConclusions: 12, maxCharsPerCard: 800 });
 
 /** 折起抽屉收成的高度。 */
 const FOLDED_DRAWER_HEIGHT = 56;
@@ -168,7 +170,7 @@ const TEXT_MIME = {
   ".yml": "text/yaml",
 };
 const PDF_MIME = { ".pdf": "application/pdf" };
-const VIDEO_MIME = { ".mp4": "video/mp4", ".webm": "video/webm" };
+const VIDEO_MIME = { ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime" };
 
 function parseArgs(argv) {
   const out = { root: "", log: "" };
@@ -211,6 +213,98 @@ function actorLabelOf(actor) {
 
 // —— 路径与文件 ——
 
+/** 规范化真实路径用于比较：Windows 下补回去掉的长路径前缀与大小写差异。 */
+function normalizeRealForCompare(input) {
+  let text = String(input || "");
+  if (process.platform === "win32") text = text.replace(/^\\\\\?\\/, "");
+  const resolved = path.resolve(text);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** child 的真实路径是否严格落在 parent 内部（不含 parent 自己）。 */
+function isStrictlyInsideReal(parentReal, childReal) {
+  if (!parentReal || !childReal) return false;
+  const rel = path.relative(normalizeRealForCompare(parentReal), normalizeRealForCompare(childReal));
+  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/** child 的真实路径是否等于或落在 parent 内部。 */
+function isSameOrInsideReal(parentReal, childReal) {
+  if (!parentReal || !childReal) return false;
+  const rel = path.relative(normalizeRealForCompare(parentReal), normalizeRealForCompare(childReal));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+async function vaultRootRealOf(baseDir = VAULT_ROOT) {
+  try {
+    return await fs.realpath(baseDir);
+  } catch {
+    return path.resolve(baseDir);
+  }
+}
+
+/**
+ * 找目标自身或最近存在祖先目录的真实路径：目标尚未创建时向上回溯。
+ * 途中遇到悬空符号链接或联结点直接报错，绝不当作「普通不存在」放行。
+ */
+async function nearestExistingReal(target) {
+  let cursor = path.resolve(target);
+  const tail = [];
+  for (let depth = 0; depth < 96; depth += 1) {
+    try {
+      const real = await fs.realpath(cursor);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch (err) {
+      if (!err || (err.code !== "ENOENT" && err.code !== "ENOTDIR")) throw err;
+    }
+    try {
+      const linkStat = await fs.lstat(cursor);
+      if (linkStat && linkStat.isSymbolicLink()) {
+        throw new Error(`路径包含无法解析真实落点的符号链接：${cursor}`);
+      }
+    } catch (err) {
+      if (err && err.message && err.message.includes("符号链接")) throw err;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) return "";
+    tail.push(path.basename(cursor));
+    cursor = parent;
+  }
+  return "";
+}
+
+/**
+ * 异步真实路径校验：先做 path.resolve 前缀拦截，再把目标（或最近存在父目录）
+ * 交给 fs.realpath 解析，确认真实落点严格在工作区根目录以内。
+ * 指向工作区外部的符号链接与联结点一律拒绝。
+ */
+async function resolveInsideVaultRealPath(relOrPath, baseDir = VAULT_ROOT) {
+  const raw = typeof relOrPath === "string" ? relOrPath.trim() : String(relOrPath ?? "").trim();
+  if (!raw) throw new Error("必须给出工作区内的路径");
+  const baseAbs = path.resolve(baseDir);
+  const target = path.resolve(baseAbs, raw);
+  const rel = path.relative(baseAbs, target);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`路径越出工作区根目录：${raw}`);
+  }
+  const baseReal = await vaultRootRealOf(baseAbs);
+  const vaultReal = await vaultRootRealOf(VAULT_ROOT);
+  if (!isSameOrInsideReal(vaultReal, baseReal)) {
+    throw new Error(`校验基准目录不在工作区根目录内，已拒绝：${raw}`);
+  }
+  let real;
+  try {
+    real = await nearestExistingReal(target);
+  } catch (err) {
+    throw new Error(`路径真实化校验失败：${raw}（${err && err.message ? err.message : err}）`);
+  }
+  if (!real) throw new Error(`路径真实化校验失败：${raw}`);
+  if (!isSameOrInsideReal(baseReal, real) || !isSameOrInsideReal(vaultReal, real)) {
+    throw new Error(`路径经符号链接或联结点解析后越出工作区根目录，已拒绝：${raw}`);
+  }
+  return target;
+}
+
 function resolveCanvasPath(input) {
   const raw = typeof input === "string" && input.trim() ? input.trim() : DEFAULT_CANVAS;
   if (!/\.canvas$/i.test(raw)) {
@@ -224,6 +318,12 @@ function resolveCanvasPath(input) {
   return target;
 }
 
+async function resolveCanvasPathReal(input) {
+  const target = resolveCanvasPath(input);
+  await resolveInsideVaultRealPath(target);
+  return target;
+}
+
 function resolveVaultFile(input) {
   if (typeof input !== "string" || !input.trim()) throw new Error("必须给出工作区内的文件路径");
   const target = path.resolve(VAULT_ROOT, input);
@@ -231,6 +331,12 @@ function resolveVaultFile(input) {
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new Error(`文件路径越出工作区根目录：${input}`);
   }
+  return target;
+}
+
+async function resolveVaultFileReal(input) {
+  const target = resolveVaultFile(input);
+  await resolveInsideVaultRealPath(target);
   return target;
 }
 
@@ -280,8 +386,24 @@ async function statSafe(target) {
   }
 }
 
+/** 同画布内存写锁：以规范化绝对路径为 key 串起 Promise 链，读改写整段串行执行。 */
+const fileLockChains = new Map();
+
+function withFileLock(target, fn) {
+  const key = path.resolve(target);
+  const prev = fileLockChains.get(key) || Promise.resolve();
+  const run = prev.catch(() => {}).then(() => fn());
+  const tail = run.then(() => {}, () => {});
+  fileLockChains.set(key, tail);
+  tail.then(() => {
+    if (fileLockChains.get(key) === tail) fileLockChains.delete(key);
+  });
+  return run;
+}
+
 async function writeFileAtomic(target, content) {
-  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+  await resolveInsideVaultRealPath(target);
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(tmp, content, "utf8");
   try {
@@ -295,15 +417,25 @@ async function writeFileAtomic(target, content) {
 
 async function readMeta(canvas, target) {
   const metaPath = `${target}.meta.json`;
+  await resolveInsideVaultRealPath(metaPath);
+  let text;
   try {
-    const text = await fs.readFile(metaPath, "utf8");
-    return reconcileMeta(canvas, JSON.parse(text));
-  } catch {
-    return createEmptyMeta();
+    text = await fs.readFile(metaPath, "utf8");
+  } catch (err) {
+    if (err && err.code === "ENOENT") return createEmptyMeta();
+    throw new Error(`扩展元数据读取失败：${metaPath}（${err && err.message ? err.message : err}）。已拒绝后续写入，避免覆盖丢失锁卡与权限记录。`);
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`扩展元数据损坏（不是合法 JSON）：${metaPath}。已拒绝后续写入，避免把锁卡与权限记录静默清空；请先备份并修复该文件后重试。`);
+  }
+  return reconcileMeta(canvas, parsed);
 }
 
 async function readCanvas(target) {
+  await resolveInsideVaultRealPath(target);
   const stat = await statSafe(target);
   if (!stat) {
     return { canvas: { nodes: [], edges: [] }, meta: createEmptyMeta(), mtimeMs: 0, exists: false };
@@ -332,6 +464,7 @@ function logMdPathOf(target) {
 async function appendGrowthLog(target, entry) {
   const logPath = logMdPathOf(target);
   try {
+    await resolveInsideVaultRealPath(logPath);
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     let exists = true;
     try {
@@ -376,17 +509,40 @@ async function writeCanvas(target, canvas, meta, growth = null) {
   };
 }
 
-/** 时间戳守卫：外部改过就另存 .conflict.canvas，绝不覆盖原文件。 */
+/** 冲突副本路径：带本地毫秒时间戳，同毫秒已占用时追加 -2、-3 防互盖。 */
+async function conflictPathOf(target) {
+  const base = target.replace(/\.canvas$/i, "");
+  const now = new Date();
+  const pad = (value, width = 2) => String(value).padStart(width, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${pad(now.getMilliseconds(), 3)}`;
+  let candidate = `${base}.conflict-${stamp}.canvas`;
+  let suffix = 2;
+  while (await statSafe(candidate)) {
+    candidate = `${base}.conflict-${stamp}-${suffix}.canvas`;
+    suffix += 1;
+  }
+  return candidate;
+}
+
+/** 时间戳守卫：外部改过就另存带毫秒时间戳的独立冲突副本，绝不覆盖原文件。 */
 async function guardedWrite(target, canvas, meta, expectedMtimeMs, growth = null) {
   const stat = await statSafe(target);
   const current = stat ? stat.mtimeMs : 0;
   if (typeof expectedMtimeMs === "number" && Number.isFinite(expectedMtimeMs)
     && Math.abs(current - expectedMtimeMs) > 2) {
-    const conflictPath = `${target.replace(/\.canvas$/i, "")}.conflict.canvas`;
+    const conflictPath = await conflictPathOf(target);
     const written = await writeCanvas(conflictPath, canvas, meta, null);
     return { saved: false, conflict: true, conflictPath, latestMtimeMs: current, ...written };
   }
   const written = await writeCanvas(target, canvas, meta, growth);
+  // 同毫秒写入也可能让新旧 mtime 落在同一毫秒：强制把新时间戳推后 10ms，
+  // 保证拿着旧基线的并发请求哪怕只差一毫秒也会被识别为冲突。
+  if (stat && Math.abs(written.mtimeMs - stat.mtimeMs) <= 2) {
+    const bumped = new Date(Math.ceil(stat.mtimeMs) + 10);
+    await fs.utimes(target, new Date(), bumped);
+    const restat = await fs.stat(target);
+    written.mtimeMs = restat.mtimeMs;
+  }
   return { saved: true, conflict: false, conflictPath: "", latestMtimeMs: written.mtimeMs, ...written };
 }
 
@@ -494,6 +650,11 @@ function nodeMetaPatchOf(raw, { actor = "ai" } = {}) {
   const robot = actor !== "human";
   const blocked = (key) => robot && ROBOT_PROTECTED_META_KEYS.includes(key);
   if (ROLES.includes(raw.role)) out.role = raw.role;
+  if (typeof raw.title === "string") {
+    const title = Array.from(raw.title.replace(/\s+/g, " ").trim()).slice(0, 120).join("");
+    if (title) out.title = title;
+  }
+  if (raw.humanEdited === true && !blocked("humanEdited")) out.humanEdited = true;
   if (raw.isFocus === true) out.isFocus = true;
   if (FRONTIER_STATUSES.includes(raw.frontierStatus) && !blocked("frontierStatus")) out.frontierStatus = raw.frontierStatus;
   if (typeof raw.frontierId === "string" && raw.frontierId) out.frontierId = raw.frontierId;
@@ -551,10 +712,20 @@ async function listCanvasFiles(dir, depth = 2) {
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
+      try {
+        await resolveInsideVaultRealPath(full);
+      } catch {
+        continue;
+      }
       if (depth > 0) out.push(...(await listCanvasFiles(full, depth - 1)));
       continue;
     }
     if (!/\.canvas$/i.test(entry.name)) continue;
+    try {
+      await resolveInsideVaultRealPath(full);
+    } catch {
+      continue;
+    }
     const stat = await statSafe(full);
     out.push({
       path: relOf(full),
@@ -611,7 +782,7 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
       const data = await readCanvas(target);
       const canvasPath = relOf(target);
       const detective = detectiveOf(data.canvas, data.meta);
@@ -674,114 +845,117 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
-      const data = await readCanvas(target);
-      const actor = actorOf(args);
-      const mode = data.meta.permissionMode;
-      const preexistingIds = new Set(data.canvas.nodes.map((node) => node.id));
-      const touched = [];
-      const guardTargets = [];
-      const budgetOps = [];
-      const deleteIds = (args && args.deleteNodeIds) || [];
-      for (const id of deleteIds) {
-        assertUnlocked(data.meta, id);
-        guardTargets.push(id);
-      }
-      for (const raw of (args && args.upsertNodes) || []) {
-        const existing = raw && raw.id ? getNode(data.canvas, raw.id) : null;
-        const node = upsertNode(data.canvas, raw);
-        if (existing) {
-          // 改写已存在的锁卡：无论什么权限都拒，锁只由人自己解。
-          assertUnlocked(data.meta, existing.id);
-          guardTargets.push(node.id);
-          budgetOps.push({ op: "updateCard", text: node.text || node.label || "" });
-        } else {
-          // 新建的节点同样进守卫名单：逐步拦截档下机器人不得绕开待确认队列直接落盘。
-          guardTargets.push(node.id);
-          budgetOps.push({ op: "addCard", role: raw && raw.role, text: node.text || node.label || "" });
-        }
-        const entry = { ...(data.meta.nodesMeta[node.id] || {}) };
-        for (const [key, value] of Object.entries(nodeMetaPatchOf(raw, { actor }))) entry[key] = value;
-        if (!existing && !entry.origin) entry.origin = { kind: actor, ref: "patch_canvas_nodes" };
-        if (Object.keys(entry).length) data.meta.nodesMeta[node.id] = entry;
-        touched.push(node.id);
-      }
-      if (args && args.nodesMetaPatch) {
-        for (const [id, patch] of Object.entries(args.nodesMetaPatch)) {
-          const clean = nodeMetaPatchOf(patch, { actor });
-          if (!Object.keys(clean).length) {
-            const sealedKeys = Object.keys(patch || {}).filter((key) => ROBOT_PROTECTED_META_KEYS.includes(key));
-            if (actor !== "human" && sealedKeys.length) {
-              throw new Error(`patch_canvas_nodes：节点 ${id} 的 ${sealedKeys.join("、")} 归本人管，机器人不得借补丁改写。`);
-            }
-            continue;
-          }
-          data.meta.nodesMeta[id] = { ...(data.meta.nodesMeta[id] || {}), ...clean };
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
+      return await withFileLock(target, async () => {
+        const data = await readCanvas(target);
+        const actor = actorOf(args);
+        const mode = data.meta.permissionMode;
+        const preexistingIds = new Set(data.canvas.nodes.map((node) => node.id));
+        const touched = [];
+        const guardTargets = [];
+        const budgetOps = [];
+        const deleteIds = (args && args.deleteNodeIds) || [];
+        for (const id of deleteIds) {
+          assertUnlocked(data.meta, id);
           guardTargets.push(id);
         }
-      }
-      const removed = removeNodes(data.canvas, deleteIds);
-      for (const id of removed.removedNodes) delete data.meta.nodesMeta[id];
-      for (const id of removed.removedEdges) delete data.meta.edgesMeta[id];
+        for (const raw of (args && args.upsertNodes) || []) {
+          const existing = raw && raw.id ? getNode(data.canvas, raw.id) : null;
+          const node = upsertNode(data.canvas, raw);
+          if (existing) {
+            // 改写已存在的锁卡：无论什么权限都拒，锁只由人自己解。
+            assertUnlocked(data.meta, existing.id);
+            guardTargets.push(node.id);
+            budgetOps.push({ op: "updateCard", text: node.text || node.label || "" });
+          } else {
+            // 新建的节点同样进守卫名单：逐步拦截档下机器人不得绕开待确认队列直接落盘。
+            guardTargets.push(node.id);
+            budgetOps.push({ op: "addCard", role: raw && raw.role, text: node.text || node.label || "" });
+          }
+          const entry = { ...(data.meta.nodesMeta[node.id] || {}) };
+          for (const [key, value] of Object.entries(nodeMetaPatchOf(raw, { actor }))) entry[key] = value;
+          if (!existing && !entry.origin) entry.origin = { kind: actor, ref: "patch_canvas_nodes" };
+          if (actor === "human") entry.humanEdited = true;
+          if (Object.keys(entry).length) data.meta.nodesMeta[node.id] = entry;
+          touched.push(node.id);
+        }
+        if (args && args.nodesMetaPatch) {
+          for (const [id, patch] of Object.entries(args.nodesMetaPatch)) {
+            const clean = nodeMetaPatchOf(patch, { actor });
+            if (!Object.keys(clean).length) {
+              const sealedKeys = Object.keys(patch || {}).filter((key) => ROBOT_PROTECTED_META_KEYS.includes(key));
+              if (actor !== "human" && sealedKeys.length) {
+                throw new Error(`patch_canvas_nodes：节点 ${id} 的 ${sealedKeys.join("、")} 归本人管，机器人不得借补丁改写。`);
+              }
+              continue;
+            }
+            data.meta.nodesMeta[id] = { ...(data.meta.nodesMeta[id] || {}), ...clean };
+            guardTargets.push(id);
+          }
+        }
+        const removed = removeNodes(data.canvas, deleteIds);
+        for (const id of removed.removedNodes) delete data.meta.nodesMeta[id];
+        for (const id of removed.removedEdges) delete data.meta.edgesMeta[id];
 
-      const expected = typeof (args && args.expectedMtimeMs) === "number" ? args.expectedMtimeMs : data.mtimeMs;
-      const result = await guardWrite({
-        actor,
-        mode,
-        tool: "patch_canvas_nodes",
-        meta: data.meta,
-        targetIds: guardTargets,
-        existingIds: preexistingIds,
-        ops: budgetOps,
-        expectedMtimeMs: expected,
-        target,
-        canvas: data.canvas,
-        growth: {
-          action: `${actorLabelOf(actor)}·patch_canvas_nodes 改节点`,
-          changedNodes: touched.length + removed.removedNodes.length,
-          at: new Date().toISOString(),
-          note: `更新 ${touched.length} 张 / 删除 ${removed.removedNodes.length} 张`,
-        },
-      });
-      const canvasPath = relOf(target);
+        const expected = typeof (args && args.expectedMtimeMs) === "number" ? args.expectedMtimeMs : data.mtimeMs;
+        const result = await guardWrite({
+          actor,
+          mode,
+          tool: "patch_canvas_nodes",
+          meta: data.meta,
+          targetIds: guardTargets,
+          existingIds: preexistingIds,
+          ops: budgetOps,
+          expectedMtimeMs: expected,
+          target,
+          canvas: data.canvas,
+          growth: {
+            action: `${actorLabelOf(actor)}·patch_canvas_nodes 改节点`,
+            changedNodes: touched.length + removed.removedNodes.length,
+            at: new Date().toISOString(),
+            note: `更新 ${touched.length} 张 / 删除 ${removed.removedNodes.length} 张`,
+          },
+        });
+        const canvasPath = relOf(target);
 
-      if (result.conflict) {
-        await appendLog({ kind: "conflict", canvasPath, actor, tool: "patch_canvas_nodes", conflictPath: relOf(path.resolve(result.conflictPath)) });
+        if (result.conflict) {
+          await appendLog({ kind: "conflict", canvasPath, actor, tool: "patch_canvas_nodes", conflictPath: relOf(path.resolve(result.conflictPath)) });
+          return {
+            content: [textBlock(`检测到外部修改，已另存到 ${relOf(path.resolve(result.conflictPath))}，原文件未动。请重新加载最新画布。`)],
+            structuredContent: {
+              canvasPath,
+              conflict: true,
+              conflictPath: relOf(path.resolve(result.conflictPath)),
+              latestMtimeMs: result.latestMtimeMs,
+              aiHighlightIds: [],
+            },
+          };
+        }
+
+        const detective = detectiveOf(result.canvas);
+        await appendLog({
+          kind: "patch_nodes",
+          canvasPath,
+          actor,
+          tool: "patch_canvas_nodes",
+          upserted: touched.length,
+          deleted: removed.removedNodes.length,
+          metaPatched: Object.keys((args && args.nodesMetaPatch) || {}).length,
+          alerts: detective.alerts.map((a) => a.code),
+        });
+        const summary = makeSummary(result.canvas);
         return {
-          content: [textBlock(`检测到外部修改，已另存到 ${relOf(path.resolve(result.conflictPath))}，原文件未动。请重新加载最新画布。`)],
+          content: [textBlock(`节点已写入（${actorLabelOf(actor)}通道）：更新 ${touched.length} 张，删除 ${removed.removedNodes.length} 张。`)],
           structuredContent: {
             canvasPath,
-            conflict: true,
-            conflictPath: relOf(path.resolve(result.conflictPath)),
-            latestMtimeMs: result.latestMtimeMs,
-            aiHighlightIds: [],
+            mtimeMs: result.mtimeMs,
+            nodeCount: summary.nodeCount,
+            edgeCount: summary.edgeCount,
+            aiHighlightIds: touched,
+            detective,
           },
         };
-      }
-
-      const detective = detectiveOf(result.canvas);
-      await appendLog({
-        kind: "patch_nodes",
-        canvasPath,
-        actor,
-        tool: "patch_canvas_nodes",
-        upserted: touched.length,
-        deleted: removed.removedNodes.length,
-        metaPatched: Object.keys((args && args.nodesMetaPatch) || {}).length,
-        alerts: detective.alerts.map((a) => a.code),
       });
-      const summary = makeSummary(result.canvas);
-      return {
-        content: [textBlock(`节点已写入（${actorLabelOf(actor)}通道）：更新 ${touched.length} 张，删除 ${removed.removedNodes.length} 张。`)],
-        structuredContent: {
-          canvasPath,
-          mtimeMs: result.mtimeMs,
-          nodeCount: summary.nodeCount,
-          edgeCount: summary.edgeCount,
-          aiHighlightIds: touched,
-          detective,
-        },
-      };
     } catch (err) {
       return fail(err.message || String(err));
     }
@@ -807,7 +981,8 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
+      return await withFileLock(target, async () => {
       const data = await readCanvas(target);
       const actor = actorOf(args);
       const mode = data.meta.permissionMode;
@@ -886,6 +1061,7 @@ registerAppTool(
           detective: detectiveOf(result.canvas, result.meta),
         },
       };
+      });
     } catch (err) {
       return fail(err.message || String(err));
     }
@@ -908,7 +1084,8 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
+      return await withFileLock(target, async () => {
       const data = await readCanvas(target);
       const actor = actorOf(args);
       const layoutMode = (args && args.mode) || "append";
@@ -990,6 +1167,7 @@ registerAppTool(
           detective,
         },
       };
+      });
     } catch (err) {
       return fail(err.message || String(err));
     }
@@ -1009,7 +1187,7 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
       const data = await readCanvas(target);
       const result = analyzeCanvas(data.canvas, {}, data.meta);
       const canvasPath = relOf(target);
@@ -1050,7 +1228,7 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
       const data = await readCanvas(target);
       const summary = makeSummary(data.canvas);
       // 配对知识卡只在这里顺手带一次：界面不用多发请求就能知道该显示修订态还是首收态。
@@ -1078,7 +1256,7 @@ registerAppTool(
   "app_save_canvas",
   {
     title: "存整张画布",
-    description: "宿主界面专用：必须带宿主凭证，缺凭证一律拒绝。按时间戳守卫写盘：外部改过就生成 .conflict.canvas，绝不覆盖原文件。写盘同时向同目录 .log.md 追加一条成长记录，通道与工具名如实落账。",
+    description: "宿主界面专用：必须带宿主凭证，缺凭证一律拒绝。按时间戳守卫写盘：外部改过就生成带毫秒时间戳的 .conflict-*.canvas 冲突副本，绝不覆盖原文件。写盘同时向同目录 .log.md 追加一条成长记录，通道与工具名如实落账。",
     inputSchema: {
       canvasPath: z.string().optional().describe("画布路径，省略则用默认画布"),
       canvas: z.record(z.any()).describe("完整画布对象，含 nodes 与 edges"),
@@ -1092,7 +1270,8 @@ registerAppTool(
     try {
       if (!args || !args.canvas) return fail("缺少 canvas 参数");
       assertHostToken(args, "app_save_canvas");
-      const target = resolveCanvasPath(args.canvasPath);
+      const target = await resolveCanvasPathReal(args.canvasPath);
+      return await withFileLock(target, async () => {
       const disk = await readCanvas(target);
       const incoming = cleanStandardCanvas(args.canvas);
       // 扩展元数据缺失的字段按磁盘补齐：锁卡、权限档、提案与待确认队列不会因一次残缺的保存被悄悄抹掉。
@@ -1118,6 +1297,14 @@ registerAppTool(
         if (!sameNodePayload(node, diskById.get(node.id))) changedIds.push(node.id);
       }
       for (const id of diskById.keys()) if (!incomingIds.has(id)) changedIds.push(id);
+      // 人类经界面改过内容或坐标的卡都记上 humanEdited，机器人之后不能再静默覆盖。
+      for (const id of changedIds) {
+        if (!incomingIds.has(id)) continue;
+        const entry = { ...(incomingNodesMeta[id] || {}) };
+        if (!entry.origin) entry.origin = { kind: "human", ref: "app_save_canvas" };
+        entry.humanEdited = true;
+        incomingNodesMeta[id] = entry;
+      }
       const stillLocked = (id) => {
         const entry = (incomingMeta.nodesMeta || {})[id];
         return !(entry && entry.locked === false);
@@ -1181,6 +1368,7 @@ registerAppTool(
           detective,
         },
       };
+      });
     } catch (err) {
       return fail(err.message || String(err));
     }
@@ -1192,17 +1380,19 @@ registerAppTool(
   "app_read_vault_asset",
   {
     title: "读工作区静态资源",
-    description: "安全代理读取工作区内图片、短视频、PDF 或文本与代码，严防路径穿越。",
+    description: "安全代理读取工作区内图片、短视频、PDF 或文本与代码，严防路径穿越；长文本支持按 offset 与 maxChars 分段只读。",
     inputSchema: {
       filePath: z.string().describe("相对工作区根目录的文件路径"),
+      offset: z.number().optional().describe("长文本分段读取的起始字符位置，默认 0"),
+      maxChars: z.number().optional().describe("本次最多返回的字符数，默认 100000，单次上限 100000"),
     },
     _meta: APP_ONLY_META,
   },
   async (args) => {
     try {
-      const target = resolveVaultFile(args && args.filePath);
+      const target = await resolveVaultFileReal(args && args.filePath);
       const stat = await statSafe(target);
-      if (!stat) return fail(`文件不存在：${args.filePath}`);
+      if (!stat) return fail(`文件不存在：${args?.filePath}`);
       const ext = path.extname(target).toLowerCase();
 
       if (IMAGE_MIME[ext]) {
@@ -1244,16 +1434,40 @@ registerAppTool(
           return fail(`文本超过 ${mbLabel(IMPORT_TEXT_LIMIT)} 上限（当前 ${(stat.size / 1024 / 1024).toFixed(2)} MiB），请用系统默认程序打开`);
         }
         const raw = await fs.readFile(target, "utf8");
-        const truncated = raw.length > TEXT_LIMIT;
+        // 按字符（而不是 UTF-16 码元）分段：中文与表情符号都不会被从中间切开。
+        const chars = Array.from(raw);
+        const totalChars = chars.length;
+        const askedOffset = Number(args && args.offset);
+        const offset = Number.isFinite(askedOffset)
+          ? Math.max(0, Math.min(totalChars, Math.floor(askedOffset)))
+          : 0;
+        const askedMax = Number(args && args.maxChars);
+        const maxChars = Number.isFinite(askedMax)
+          ? Math.max(200, Math.min(TEXT_LIMIT, Math.floor(askedMax)))
+          : TEXT_LIMIT;
+        const end = Math.min(totalChars, offset + maxChars);
+        const slice = chars.slice(offset, end).join("");
+        // truncated 只表示「这次回传的片段不是全文」：首段截断或翻到中段都为真。
+        const truncated = offset > 0 || end < totalChars;
+        const hasMore = end < totalChars;
+        const nextOffset = hasMore ? end : null;
         return {
-          content: [textBlock(`已读取文本 ${relOf(target)}${truncated ? "（已截断）" : ""}`)],
+          content: [textBlock(`已读取文本 ${relOf(target)}（${offset}–${end} / 共 ${totalChars} 字${truncated ? "，分段只读" : ""}）`)],
           structuredContent: {
             filePath: relOf(target),
             kind: "text",
             mimeType: TEXT_MIME[ext],
             bytes: stat.size,
+            totalBytes: stat.size,
+            totalChars,
+            offset,
+            end,
+            returnedChars: end - offset,
+            maxChars,
             truncated,
-            text: truncated ? raw.slice(0, TEXT_LIMIT) : raw,
+            hasMore,
+            nextOffset,
+            text: slice,
           },
         };
       }
@@ -1321,7 +1535,7 @@ registerAppTool(
       const ext = path.extname(base).toLowerCase();
       const kind = kindOfExt(ext);
       if (!kind) {
-        return fail(`不支持的文件格式：${ext || "无扩展名"}。可拖入图片 .png/.jpg/.jpeg/.webp/.gif/.svg、PDF .pdf、文本与代码 .md/.txt/.sql/.json/.csv/.py/.js/.mjs/.jsx/.ts/.tsx/.html/.css/.log/.yaml/.yml、短视频 .mp4/.webm`);
+        return fail(`不支持的文件格式：${ext || "无扩展名"}。可拖入图片 .png/.jpg/.jpeg/.webp/.gif/.svg、PDF .pdf、文本与代码 .md/.txt/.sql/.json/.csv/.py/.js/.mjs/.jsx/.ts/.tsx/.html/.css/.log/.yaml/.yml、短视频 .mp4/.webm/.mov`);
       }
       const rawBase64 = typeof (args && args.base64) === "string" ? args.base64 : "";
       if (!rawBase64) return fail("缺少文件内容（base64 为空）");
@@ -1337,6 +1551,7 @@ registerAppTool(
       }
 
       const dir = path.join(VAULT_ROOT, ASSET_DIR);
+      await resolveInsideVaultRealPath(dir);
       await fs.mkdir(dir, { recursive: true });
       const safeName = sanitizeAssetName(base, ext);
       let target = path.join(dir, safeName);
@@ -1348,6 +1563,7 @@ registerAppTool(
         const stem = safeName.slice(0, safeName.length - ext.length);
         target = path.join(dir, `${stem}-${Date.now()}${ext}`);
       }
+      await resolveInsideVaultRealPath(target);
       await fs.writeFile(target, buf);
 
       const filePath = relOf(target);
@@ -1385,7 +1601,8 @@ registerAppTool(
   async (args) => {
     try {
       assertHostToken(args, "app_open_vault_file");
-      const target = resolveVaultFile(args && args.filePath);
+      const target = await resolveVaultFileReal(args && args.filePath);
+      await resolveInsideVaultRealPath(target);
       const stat = await statSafe(target);
       if (!stat || !stat.isFile()) return fail(`文件不存在：${args.filePath}`);
       const filePath = relOf(target);
@@ -1424,7 +1641,8 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const dir = args && args.folder ? resolveVaultFile(args.folder) : VAULT_ROOT;
+      const dir = args && args.folder ? await resolveVaultFileReal(args.folder) : await resolveInsideVaultRealPath(VAULT_ROOT);
+      await resolveInsideVaultRealPath(dir);
       const canvases = await listCanvasFiles(dir, 2);
       return {
         content: [textBlock(`工作区共 ${canvases.length} 张画布：${canvases.map((c) => c.path).join("、") || "（空）"}`)],
@@ -1442,13 +1660,15 @@ registerAppTool(
 const OVERVIEW_SKIP_DIRS = new Set(["assets", "skills", ".skills", "node_modules"]);
 const SKILL_DIR_NAMES = ["skills", ".skills"];
 
-/** 工作区内的相对路径守卫：越界一律抛错，绝不落到工作区外。 */
-function resolveVaultPath(input) {
+async function resolveVaultPathReal(input) {
+  let target;
   try {
-    return resolveVaultFile(input);
+    target = resolveVaultFile(input);
   } catch {
     throw new Error(`主题匣路径越出工作区根目录：${input}`);
   }
+  await resolveInsideVaultRealPath(target);
+  return target;
 }
 
 async function readTextSafe(target) {
@@ -1475,6 +1695,7 @@ function headingOf(markdown) {
 /** 知识卡三章节的别名表：中英两套写法都认，key 顺序就是 WHY → HOW → BOUNDARY。 */
 const CARD_SECTIONS = {
   whatSolved: ["解决什么", "破局因果", "why"],
+  understanding: ["我的理解", "个人理解", "understanding"],
   howTo: ["怎么做", "最小动作", "how"],
   boundary: ["适用边界", "边界", "boundary"],
 };
@@ -1491,9 +1712,9 @@ function sectionKeyOf(heading) {
 
 /** 知识卡正文按 `## 小标题` 切段；顺带兼容 `- 解决什么：…` 这种单行旧写法。 */
 function parseCardSections(markdown) {
-  const out = { whatSolved: "", howTo: "", boundary: "" };
+  const out = { whatSolved: "", understanding: "", howTo: "", boundary: "" };
   const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
-  const bucket = { whatSolved: [], howTo: [], boundary: [] };
+  const bucket = { whatSolved: [], understanding: [], howTo: [], boundary: [] };
   let current = "";
   for (const line of lines) {
     const head = line.match(/^##\s+(.+?)\s*$/);
@@ -1509,7 +1730,7 @@ function parseCardSections(markdown) {
     bucket[current].push(line);
   }
   for (const key of Object.keys(out)) out[key] = bucket[key].join("\n").trim();
-  if (!out.whatSolved || !out.howTo || !out.boundary) {
+  if (!out.whatSolved || !out.understanding || !out.howTo || !out.boundary) {
     for (const line of lines) {
       const bullet = line.match(/^\s*[-*]\s*([^：:]{2,10})[：:]\s*(.+)$/);
       if (!bullet) continue;
@@ -1588,6 +1809,7 @@ function parseRevisionTable(markdown) {
 /** 侧车历史快照：扫描同目录 `.card.versions/<stem>-v*.md`，按版本号升序。 */
 async function listCardVersions(cardAbsPath) {
   const dirAbs = path.join(path.dirname(cardAbsPath), CARD_VERSIONS_DIR);
+  await resolveInsideVaultRealPath(dirAbs);
   const stem = path.basename(cardAbsPath).replace(/\.card\.md$/i, "");
   let names = [];
   try {
@@ -1603,6 +1825,11 @@ async function listCardVersions(cardAbsPath) {
     if (!hit) continue;
     const abs = path.join(dirAbs, name);
     if (seen.has(abs)) continue;
+    try {
+      await resolveInsideVaultRealPath(abs);
+    } catch {
+      continue;
+    }
     seen.add(abs);
     files.push({ version: parseCardVersion(hit[1]).label, path: relOf(abs) });
   }
@@ -1620,8 +1847,9 @@ async function pairedCardOf(target) {
   return { cardPath: relOf(cardAbs), version: info.version, versions: info.versions };
 }
 
-/** 一张 .card.md 回读成三栏 + 标签 + 归档时间 + 版本链 + 草稿标记。 */
+/** 一张 .card.md 回读成四栏 + 标签 + 归档时间 + 版本链 + 草稿标记。 */
 async function readCardInfo(absPath) {
+  await resolveInsideVaultRealPath(absPath);
   const raw = await readTextSafe(absPath);
   const front = frontMatterOf(raw);
   const sections = parseCardSections(raw);
@@ -1630,6 +1858,7 @@ async function readCardInfo(absPath) {
   return {
     title: headingOf(raw),
     whatSolved: sections.whatSolved,
+    understanding: sections.understanding,
     howTo: sections.howTo,
     boundary: sections.boundary,
     archivedAt: front.archivedAt || front.archived_at || "",
@@ -1658,6 +1887,7 @@ function hasSerialPrefix(text) {
 
 /** 画布首张锚点卡：按内存里的坐标从左上角取第一张，给思考中的卡兜一句摘要。 */
 async function readCanvasDraft(absPath) {
+  await resolveInsideVaultRealPath(absPath);
   const raw = await readTextSafe(absPath);
   let parsed = null;
   try {
@@ -1716,9 +1946,19 @@ async function collectTopicFiles(dirAbs, depth = 2) {
     const full = path.join(dirAbs, entry.name);
     if (entry.isDirectory()) {
       if (depth <= 0) continue;
+      try {
+        await resolveInsideVaultRealPath(full);
+      } catch {
+        continue;
+      }
       const nested = await collectTopicFiles(full, depth - 1);
       canvases.push(...nested.canvases);
       cards.push(...nested.cards);
+      continue;
+    }
+    try {
+      await resolveInsideVaultRealPath(full);
+    } catch {
       continue;
     }
     const stat = await statSafe(full);
@@ -1732,6 +1972,7 @@ async function collectTopicFiles(dirAbs, depth = 2) {
         title: info.title || entry.name.replace(/\.card\.md$/i, ""),
         mtimeMs,
         whatSolved: info.whatSolved,
+        understanding: info.understanding,
         howTo: info.howTo,
         boundary: info.boundary,
         archivedAt: info.archivedAt,
@@ -1779,6 +2020,7 @@ async function topicItemsOf(canvases, cards) {
       path: card.path,
       mtimeMs: card.mtimeMs,
       whatSolved: card.whatSolved,
+      understanding: card.understanding || "",
       howTo: card.howTo,
       boundary: card.boundary,
       archivedAt: card.archivedAt,
@@ -1852,14 +2094,14 @@ function folderEntryOf(folderId, title, items) {
   };
 }
 
-/** 方法卡摘要压成单行：只取「解决什么」的第一段，超长截断。 */
+/** 知识卡片摘要压成单行：只取「解决什么」的第一段，超长截断。 */
 function summaryLineOf(text) {
   const line = String(text || "").replace(/\s+/g, " ").trim();
   if (!line) return "";
   return line.length > 120 ? `${line.slice(0, 120)}…` : line;
 }
 
-/** 技能目录扫描：.card.md 方法知识卡、.skill.md 技能卡与 .layout.json 布局模板都当可复用方法收进来。 */
+/** 技能目录扫描：.card.md 知识卡片、.skill.md 技能卡与 .layout.json 布局模板都当可复用方法收进来。 */
 async function scanSkillDir(dirAbs, depth = 2) {
   const out = [];
   let entries = [];
@@ -1873,6 +2115,11 @@ async function scanSkillDir(dirAbs, depth = 2) {
     const full = path.join(dirAbs, entry.name);
     if (entry.isDirectory()) {
       if (depth <= 0) continue;
+      try {
+        await resolveInsideVaultRealPath(full);
+      } catch {
+        continue;
+      }
       out.push(...(await scanSkillDir(full, depth - 1)));
       continue;
     }
@@ -1880,6 +2127,11 @@ async function scanSkillDir(dirAbs, depth = 2) {
     const isSkill = /\.skill\.md$/i.test(entry.name);
     const isLayout = /\.layout\.json$/i.test(entry.name);
     if (!isMethod && !isSkill && !isLayout) continue;
+    try {
+      await resolveInsideVaultRealPath(full);
+    } catch {
+      continue;
+    }
     const stat = await statSafe(full);
     const raw = await readTextSafe(full);
     const front = isLayout ? {} : frontMatterOf(raw);
@@ -1888,8 +2140,11 @@ async function scanSkillDir(dirAbs, depth = 2) {
       .replace(/\.skill\.md$/i, "")
       .replace(/\.layout\.json$/i, "");
     let summary = "";
+    let understanding = "";
     if (isMethod) {
-      summary = summaryLineOf(parseCardSections(raw).whatSolved) || summaryOf(raw);
+      const sections = parseCardSections(raw);
+      summary = summaryLineOf(sections.whatSolved) || summaryOf(raw);
+      understanding = sections.understanding || "";
     } else if (isSkill) {
       summary = summaryOf(raw);
     } else {
@@ -1910,6 +2165,7 @@ async function scanSkillDir(dirAbs, depth = 2) {
       version: isLayout ? "" : parseCardVersion(front.version || "v1.0").label,
       tags: isLayout ? [] : tagsOf(front.tags),
       path: relOf(full),
+      understanding,
       summary: summary || "（这份文件还没写摘要）",
       mtimeMs: stat ? stat.mtimeMs : 0,
     });
@@ -1948,6 +2204,11 @@ registerAppTool(
         if (!entry.isDirectory()) continue;
         if (entry.name.startsWith(".") || OVERVIEW_SKIP_DIRS.has(entry.name)) continue;
         const dirAbs = path.join(VAULT_ROOT, entry.name);
+        try {
+          await resolveInsideVaultRealPath(dirAbs);
+        } catch {
+          continue;
+        }
         const found = await collectTopicFiles(dirAbs);
         if (!found.canvases.length && !found.cards.length) continue;
         folders.push(folderEntryOf(entry.name, entry.name, await topicItemsOf(found.canvases, found.cards)));
@@ -1965,6 +2226,11 @@ registerAppTool(
           const dirAbs = path.join(VAULT_ROOT, name);
           const stat = await statSafe(dirAbs);
           if (!stat || !stat.isDirectory()) continue;
+          try {
+            await resolveInsideVaultRealPath(dirAbs);
+          } catch {
+            continue;
+          }
           skills = skills.concat(await scanSkillDir(dirAbs));
         }
       }
@@ -1972,7 +2238,7 @@ registerAppTool(
       const sealed = folders.reduce((sum, item) => sum + item.sealedCount, 0);
       const active = folders.reduce((sum, item) => sum + item.activeCount, 0);
       return {
-        content: [textBlock(`工作区 ${folders.length} 只主题匣 · 封存 ${sealed} 张 · 待破 ${active} 张 · 方法卡与技能 ${skills.length} 份`)],
+        content: [textBlock(`工作区 ${folders.length} 只主题匣 · 封存 ${sealed} 张 · 待破 ${active} 张 · 知识卡片与技能 ${skills.length} 份`)],
         structuredContent: { folders, skills, vaultDir: VAULT_ROOT },
       };
     } catch (err) {
@@ -1981,7 +2247,7 @@ registerAppTool(
   },
 );
 
-/** 方法卡只认这三种后缀：方法知识卡、技能卡与布局模板。 */
+/** 知识卡片只认这三种后缀：知识卡片、技能卡与布局模板。 */
 const METHOD_FILE_RE = /\.(card\.md|skill\.md|layout\.json)$/i;
 
 /** 软链与大小写差异都算过之后的真实路径；读不到就返回空串。 */
@@ -1996,54 +2262,55 @@ async function realPathOf(target) {
 /** 子路径是否真正落在某个目录内部：用真实路径比较，挡住软链逃逸。 */
 function isInsideDir(parentReal, childReal) {
   if (!parentReal || !childReal) return false;
-  const rel = path.relative(parentReal, childReal);
+  const rel = path.relative(normalizeRealForCompare(parentReal), normalizeRealForCompare(childReal));
   return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
 /**
- * 方法卡路径守卫：先过工作区根目录，再物理校验真实路径必须落在 skills/ 或 .skills/ 内。
+ * 知识卡片路径守卫：先过工作区根目录，再物理校验真实路径必须落在 skills/ 或 .skills/ 内。
  * 允许省略 `skills/` 前缀，依次到这两个目录下按文件名找；越界、绝对路径与普通画布一律拒绝。
  */
 async function resolveMethodCardTarget(input) {
   const raw = String(input || "").trim();
-  if (!raw) throw new Error("必须给出方法卡路径，例如 skills/01-模糊需求澄清.card.md");
+  if (!raw) throw new Error("必须给出知识卡片路径，例如 skills/01-模糊需求澄清.card.md");
   if (path.isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw)) {
-    throw new Error(`方法卡只收工作区内的相对路径，绝对路径直接拒绝：${raw}`);
+    throw new Error(`知识卡片只收工作区内的相对路径，绝对路径直接拒绝：${raw}`);
   }
   if (raw.replace(/\\/g, "/").split("/").includes("..")) {
-    throw new Error(`方法卡路径不能带 ..，只能在 skills/ 或 .skills/ 内取：${raw}`);
+    throw new Error(`知识卡片路径不能带 ..，只能在 skills/ 或 .skills/ 内取：${raw}`);
   }
   const fromRoot = resolveVaultFile(raw);
   if (!METHOD_FILE_RE.test(raw)) {
-    throw new Error(`只收 .card.md（方法知识卡）、.skill.md（技能卡）或 .layout.json（布局模板），这里给的是：${raw}`);
+    throw new Error(`只收工作区 skills/ 或 .skills/ 内的 .card.md（知识卡片）、.skill.md（技能卡）或 .layout.json（布局模板），这里给的是：${raw}`);
   }
   const candidates = [fromRoot];
   if (!/^(skills|\.skills)[\\/]/i.test(raw)) {
     for (const dirName of SKILL_DIR_NAMES) candidates.push(path.join(VAULT_ROOT, dirName, raw));
   }
+  const vaultReal = await vaultRootRealOf(VAULT_ROOT);
   const allowedDirs = [];
   for (const dirName of SKILL_DIR_NAMES) {
     const dirReal = await realPathOf(path.join(VAULT_ROOT, dirName));
-    if (dirReal) allowedDirs.push(dirReal);
+    if (dirReal && isStrictlyInsideReal(vaultReal, dirReal)) allowedDirs.push(dirReal);
   }
   for (const candidate of candidates) {
     if (!METHOD_FILE_RE.test(candidate)) continue;
     const stat = await statSafe(candidate);
     if (!stat || !stat.isFile()) continue;
     const real = await realPathOf(candidate);
-    if (allowedDirs.some((dirReal) => isInsideDir(dirReal, real))) {
+    if (real && isStrictlyInsideReal(vaultReal, real) && allowedDirs.some((dirReal) => isInsideDir(dirReal, real))) {
       return { abs: real, mtimeMs: stat.mtimeMs };
     }
   }
-  throw new Error(`方法卡路径不在工作区 skills/ 或 .skills/ 目录内部，已拒绝：${raw}`);
+  throw new Error(`知识卡片路径不在工作区 skills/ 或 .skills/ 目录内部，已拒绝：${raw}`);
 }
 
 server.registerTool(
   "list_method_cards",
   {
-    title: "列出工作区方法知识卡",
+    title: "列出工作区知识卡片",
     description: [
-      "只读扫描工作区 skills/ 与 .skills/ 下的方法知识卡（.card.md），返回 id、name、title、trigger（触发场景）、summary、version（版本号）、tags（标签）、path 与 mtimeMs（文件修改时间戳）。",
+      "只读扫描工作区 skills/ 与 .skills/ 下的知识卡片（.card.md），返回 id、name、title、trigger（触发场景）、summary、version（版本号）、tags（标签）、path 与 mtimeMs（文件修改时间戳）。",
       "默认只列 .card.md；includeAll（是否一并列出）为 true 时，连 .skill.md 技能卡与 .layout.json 布局模板一起返回，并按 kind（类型）区分。",
       "先看清单按 trigger 匹配，再用 read_method_card 拉取最贴切的 1 张，不把全文一次塞满上下文。",
       "只读：不写盘、不写日志。",
@@ -2060,6 +2327,11 @@ server.registerTool(
         const dirAbs = path.join(VAULT_ROOT, dirName);
         const stat = await statSafe(dirAbs);
         if (!stat || !stat.isDirectory()) continue;
+        try {
+          await resolveInsideVaultRealPath(dirAbs);
+        } catch {
+          continue;
+        }
         found.push(...(await scanSkillDir(dirAbs)));
       }
       const includeAll = Boolean(args && args.includeAll);
@@ -2078,7 +2350,7 @@ server.registerTool(
           path: item.path,
           mtimeMs: item.mtimeMs,
         }));
-      const label = includeAll ? "方法卡、技能卡与布局模板" : "方法知识卡（.card.md）";
+      const label = includeAll ? "知识卡片、技能卡与布局模板" : "知识卡片（.card.md）";
       return {
         content: [textBlock(`工作区${label} 共 ${cards.length} 张`)],
         structuredContent: { cards, count: cards.length, dirs: [...SKILL_DIR_NAMES], includeAll },
@@ -2092,14 +2364,14 @@ server.registerTool(
 server.registerTool(
   "read_method_card",
   {
-    title: "读取一张方法知识卡",
+    title: "读取一张知识卡片",
     description: [
-      "按相对工作区的路径读取一张方法卡全文，返回 title、trigger（触发场景）、version（版本号）、tags（标签）、whatSolved（解决什么）、howTo（怎么做）、boundary（适用边界）与原文 content（正文）。",
+      "按相对工作区的路径读取一张知识卡片全文，返回 title、trigger（触发场景）、version（版本号）、tags（标签）、whatSolved（解决什么）、understanding（我的理解）、howTo（怎么做）、boundary（适用边界）与原文 content（正文）。",
       "路径可写 skills/01-模糊需求澄清.card.md，也可只写文件名；最终真实路径必须落在工作区 skills/ 或 .skills/ 目录内部，后缀只认 .card.md、.skill.md、.layout.json。",
       "任何 ../、绝对路径或指向普通画布的请求一律拒绝；只读：不写盘、不写日志。",
     ].join(""),
     inputSchema: {
-      path: z.string().describe("相对工作区的方法卡路径，如 skills/01-模糊需求澄清.card.md，也可只写文件名"),
+      path: z.string().describe("相对工作区的知识卡片路径，如 skills/01-模糊需求澄清.card.md，也可只写文件名"),
     },
     annotations: { readOnlyHint: true },
   },
@@ -2124,13 +2396,14 @@ server.registerTool(
         version: parseCardVersion(front.version || "v1.0").label,
         tags: tagsOf(front.tags),
         whatSolved: sections.whatSolved,
+        understanding: sections.understanding,
         howTo: sections.howTo,
         boundary: sections.boundary,
         mtimeMs: target.mtimeMs,
         content: raw,
       };
       const head = [
-        `方法卡 ${card.path}`,
+        `知识卡片 ${card.path}`,
         `标题：${card.title}`,
         `触发：${card.trigger || "未写"}`,
         `版本：${card.version}`,
@@ -2168,44 +2441,45 @@ registerAppTool(
       const title = raw.replace(/\s+/g, " ").slice(0, 40);
       if (!title) return fail("主题匣名称清洗后是空的，换一个能读的名字");
 
-      const dirAbs = resolveVaultPath(title);
+      const dirAbs = await resolveVaultPathReal(title);
       const canvasTarget = path.join(dirAbs, `${title}.canvas`);
-      // 画布落点再走一次工作区守卫：主题目录里也不能有路径成分逃出去。
-      resolveVaultFile(relOf(canvasTarget));
+      // 画布落点再走一次真实路径守卫：主题目录里也不能有软链或路径成分逃出去。
+      await resolveInsideVaultRealPath(canvasTarget);
+      return await withFileLock(canvasTarget, async () => {
+        const dirStat = await statSafe(dirAbs);
+        if (dirStat && !dirStat.isDirectory()) {
+          return fail(`同名文件已经占着这个名字，建不了主题匣：${title}`);
+        }
+        if (await statSafe(canvasTarget)) {
+          return fail(`同名主题匣已经存在：${title}。直接点开它就行，这次没有覆盖任何内容。`);
+        }
 
-      const dirStat = await statSafe(dirAbs);
-      if (dirStat && !dirStat.isDirectory()) {
-        return fail(`同名文件已经占着这个名字，建不了主题匣：${title}`);
-      }
-      if (await statSafe(canvasTarget)) {
-        return fail(`同名主题匣已经存在：${title}。直接点开它就行，这次没有覆盖任何内容。`);
-      }
+        const seed = buildAnchorSeed(title, []);
+        const written = await writeCanvas(
+          canvasTarget,
+          { nodes: seed.nodes, edges: seed.edges },
+          seed.meta,
+          {
+            action: "人类·app_create_folder_topic 新建主题匣",
+            changedNodes: seed.nodes.length,
+            at: new Date().toISOString(),
+            note: "起手 1 张问题锚点卡",
+          },
+        );
+        const canvasPath = relOf(canvasTarget);
+        await appendLog({ kind: "create_folder_topic", canvasPath, actor: "human", tool: "app_create_folder_topic" });
 
-      const seed = buildAnchorSeed(title, []);
-      const written = await writeCanvas(
-        canvasTarget,
-        { nodes: seed.nodes, edges: seed.edges },
-        seed.meta,
-        {
-          action: "人类·app_create_folder_topic 新建主题匣",
-          changedNodes: seed.nodes.length,
-          at: new Date().toISOString(),
-          note: "起手 1 张问题锚点卡",
-        },
-      );
-      const canvasPath = relOf(canvasTarget);
-      await appendLog({ kind: "create_folder_topic", canvasPath, actor: "human", tool: "app_create_folder_topic" });
-
-      return {
-        content: [textBlock(`已建主题匣 ${title}：${canvasPath}、.canvas.meta.json（version 2）与 .log.md 三件同步落盘`)],
-        structuredContent: {
-          folderId: title,
-          title,
-          canvasPath,
-          mtimeMs: written.mtimeMs,
-          files: written.files,
-        },
-      };
+        return {
+          content: [textBlock(`已建主题匣 ${title}：${canvasPath}、.canvas.meta.json（version 2）与 .log.md 三件同步落盘`)],
+          structuredContent: {
+            folderId: title,
+            title,
+            canvasPath,
+            mtimeMs: written.mtimeMs,
+            files: written.files,
+          },
+        };
+      });
     } catch (err) {
       return fail(err.message || String(err));
     }
@@ -2227,7 +2501,10 @@ registerAppTool(
   async (args) => {
     try {
       assertHostToken(args, "app_open_vault_folder");
-      const target = args && args.folder ? resolveVaultFile(args.folder) : VAULT_ROOT;
+      const target = args && args.folder
+        ? await resolveVaultFileReal(args.folder)
+        : await resolveInsideVaultRealPath(VAULT_ROOT);
+      await resolveInsideVaultRealPath(target);
       const stat = await statSafe(target);
       if (!stat || !stat.isDirectory()) return fail(`目录不存在：${relOf(target) || target}`);
       if (process.platform === "win32") {
@@ -2262,7 +2539,7 @@ registerAppTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
       const data = await readCanvas(target);
       const summary = makeSummary(data.canvas);
       await appendLog({ kind: "reload", canvasPath: relOf(target), nodeCount: summary.nodeCount });
@@ -2315,7 +2592,9 @@ function hasEffectiveNode(canvasObj) {
 
 /** 真实人类编辑轨迹：同目录 .log.md 的人写标记，或服务端日志里该画布的 human 写入。 */
 async function hasVerifiedHumanEdit(canvasTarget) {
-  const logText = await readTextSafe(logMdPathOf(canvasTarget));
+  const logMd = logMdPathOf(canvasTarget);
+  await resolveInsideVaultRealPath(logMd);
+  const logText = await readTextSafe(logMd);
   if (HUMAN_EDIT_LOG_MARKERS.some((marker) => logText.includes(marker))) return true;
   const canvasPath = relOf(canvasTarget);
   const journal = await readTextSafe(LOG_PATH);
@@ -2342,14 +2621,16 @@ async function archiveCardVersion(cardAbs, version) {
   const dirAbs = path.join(path.dirname(cardAbs), CARD_VERSIONS_DIR);
   const stem = path.basename(cardAbs).replace(/\.card\.md$/i, "");
   const label = parseCardVersion(version).label;
+  await resolveInsideVaultRealPath(dirAbs);
+  await resolveInsideVaultRealPath(cardAbs);
   await fs.mkdir(dirAbs, { recursive: true });
   let archiveAbs = path.join(dirAbs, `${stem}-${label}.md`);
-  resolveVaultFile(relOf(archiveAbs));
+  await resolveInsideVaultRealPath(archiveAbs);
   let suffix = 0;
   while (await statSafe(archiveAbs)) {
     suffix += 1;
     archiveAbs = path.join(dirAbs, `${stem}-${label}-${Date.now()}${suffix > 1 ? `-${suffix}` : ""}.md`);
-    resolveVaultFile(relOf(archiveAbs));
+    await resolveInsideVaultRealPath(archiveAbs);
   }
   const raw = await fs.readFile(cardAbs, "utf8");
   await fs.writeFile(archiveAbs, raw, "utf8");
@@ -2363,8 +2644,8 @@ registerAppTool(
   {
     title: "手写收口成知识卡",
     description: [
-      "把本人手写的「解决什么 / 怎么做 / 适用边界」写进与画布同目录配对的 <stem>.card.md。",
-      "标题与三栏逐栏过空白与占位检测：空白、待补、TODO、连续省略号等一律拒收，不提供任何代写通道。",
+      "把本人手写的「解决什么 / 我的理解 / 怎么做 / 适用边界」写进与画布同目录配对的 <stem>.card.md。",
+      "标题与三栏逐栏过空白与占位检测：空白、待补、TODO、连续省略号等一律拒收，不提供任何代写通道；「我的理解」可选，写入后随版本完整保留并可回退。",
       "收口前先核查画布上有真实写下的卡片，并在 <name>.log.md 或服务端日志里存在经鉴权的人类编辑轨迹；只靠空白模板或机器人写入不能收口。",
       "首次收口写入 version: \"v1.0\"；再次修订必须写清「这圈加了哪一层」，旧卡原文先只读归档到同目录 .card.versions/，再用递增版本号写回主卡。",
       "同时回写 <name>.canvas.meta.json 的 verifiedAt 与 knowledgeCardPath，并在 <name>.log.md 追加一条只读收口记录。",
@@ -2376,6 +2657,7 @@ registerAppTool(
       cardPath: z.string().optional().describe("原地修订已存在的 .card.md 时传它的路径，省略则按 canvasPath 同名推导；草稿允许用它第一次建卡"),
       title: z.string().describe("知识卡标题，本人改写后的题目；草稿留空时回退文件名"),
       whatSolved: z.string().describe("解决什么：这轮到底解决了谁的什么问题"),
+      understanding: z.string().optional().describe("我的理解：本人对这轮推演独立写下的理解，可留空；写入后随版本完整保留"),
       howTo: z.string().describe("怎么做：本人真实走过的步骤"),
       boundary: z.string().describe("适用边界：什么情况下这套不管用"),
       status: z.enum(["sealed", "draft"]).optional().describe("sealed 正式收口（默认）；draft 草稿落盘，免除三槽校验且允许留白"),
@@ -2395,30 +2677,39 @@ registerAppTool(
       let target = null;
       let cardTarget = null;
       if (rawCardPath) {
-        cardTarget = resolveVaultPath(rawCardPath);
+        cardTarget = await resolveVaultPathReal(rawCardPath);
         if (!/\.card\.md$/i.test(cardTarget)) {
           return fail(`这里只改 .card.md 知识卡：${rawCardPath}`);
         }
-        // 草稿允许第一次建卡：落点仍必须留在工作区内；正式收口只改已经存在的卡。
-        if (!(await statSafe(cardTarget)) && status !== "draft") {
-          return fail(`没有这张知识卡：${rawCardPath}。先在画布上收口写一张，再来改它。`);
-        }
+        await resolveInsideVaultRealPath(cardTarget);
         // 有同名画布就一起回写元数据；纯独立卡片没有画布，只改这一张卡。
         const paired = cardTarget.replace(/\.card\.md$/i, ".canvas");
-        target = (await statSafe(paired)) ? paired : null;
+        if (await statSafe(paired)) {
+          await resolveInsideVaultRealPath(paired);
+          target = paired;
+        }
       } else {
-        target = resolveCanvasPath(args && args.canvasPath);
+        target = await resolveCanvasPathReal(args && args.canvasPath);
         cardTarget = knowledgeCardPathOf(target);
-        // 再走一次工作区越界检查：落点必须在 vault 内，绝不写到外面去。
-        resolveVaultFile(relOf(cardTarget));
+        // 再走一次真实路径检查：落点必须在 vault 内，绝不写到外面去。
+        await resolveInsideVaultRealPath(cardTarget);
       }
 
+      const lockTarget = target || cardTarget;
+      return await withFileLock(lockTarget, async () => {
       const cardExisted = Boolean(await statSafe(cardTarget));
+      // 草稿允许第一次建卡：落点仍必须留在工作区内；正式收口只改已经存在的卡。
+      if (rawCardPath && !cardExisted && status !== "draft") {
+        return fail(`没有这张知识卡：${rawCardPath}。先在画布上收口写一张，再来改它。`);
+      }
       const prevInfo = cardExisted ? await readCardInfo(cardTarget) : null;
       const title = String((args && args.title) || "").replace(/\s+/g, " ").trim();
       const whatSolved = String((args && args.whatSolved) || "").trim();
       const howTo = String((args && args.howTo) || "").trim();
       const boundary = String((args && args.boundary) || "").trim();
+      const understanding = args && typeof args.understanding === "string"
+        ? args.understanding.trim()
+        : (prevInfo && prevInfo.understanding ? prevInfo.understanding : "");
       const archivedAt = new Date().toISOString();
       const canvasPath = target ? relOf(target) : "";
       // 纯独立卡片没有配对画布：沿用原来那张卡自己记着的来源，不凭空改写来源。
@@ -2448,6 +2739,7 @@ registerAppTool(
           archivedAt: "",
           version: "v1.0",
           whatSolved,
+          understanding,
           howTo,
           boundary,
           status: "draft",
@@ -2552,6 +2844,7 @@ registerAppTool(
         archivedAt,
         version: nextVersion,
         whatSolved,
+        understanding,
         howTo,
         boundary,
         revisions,
@@ -2602,6 +2895,7 @@ registerAppTool(
           versions,
         },
       };
+      });
     } catch (err) {
       return fail(err.message || String(err));
     }
@@ -2638,17 +2932,23 @@ registerAppTool(
       let target = null;
       let cardTarget = null;
       if (rawCardPath) {
-        cardTarget = resolveVaultPath(rawCardPath);
+        cardTarget = await resolveVaultPathReal(rawCardPath);
         if (!/\.card\.md$/i.test(cardTarget)) {
           return fail(`这里只回退 .card.md 知识卡：${rawCardPath}`);
         }
+        await resolveInsideVaultRealPath(cardTarget);
         const paired = cardTarget.replace(/\.card\.md$/i, ".canvas");
-        target = (await statSafe(paired)) ? paired : null;
+        if (await statSafe(paired)) {
+          await resolveInsideVaultRealPath(paired);
+          target = paired;
+        }
       } else {
-        target = resolveCanvasPath(args && args.canvasPath);
+        target = await resolveCanvasPathReal(args && args.canvasPath);
         cardTarget = knowledgeCardPathOf(target);
-        resolveVaultFile(relOf(cardTarget));
+        await resolveInsideVaultRealPath(cardTarget);
       }
+      const lockTarget = target || cardTarget;
+      return await withFileLock(lockTarget, async () => {
       if (!(await statSafe(cardTarget))) {
         return fail(`没有这张知识卡：${relOf(cardTarget)}`);
       }
@@ -2656,7 +2956,7 @@ registerAppTool(
       const currentVersion = parseCardVersion(currentInfo.version).label;
       const stem = path.basename(cardTarget).replace(/\.card\.md$/i, "");
       const snapshotAbs = path.join(path.dirname(cardTarget), CARD_VERSIONS_DIR, `${stem}-${targetVersion}.md`);
-      resolveVaultFile(relOf(snapshotAbs));
+      await resolveInsideVaultRealPath(snapshotAbs);
       if (!(await statSafe(snapshotAbs))) {
         return fail(`没有找到 ${targetVersion} 的历史快照：${relOf(snapshotAbs)}`);
       }
@@ -2686,6 +2986,7 @@ registerAppTool(
         currentDoing: "",
         note: reason || `从 ${currentVersion} 非破坏性回退到 ${targetVersion}`,
       });
+      const understanding = snapshotInfo.understanding || currentInfo.understanding || "";
       const markdown = buildKnowledgeCardMarkdown({
         title: snapshotInfo.title || currentInfo.title,
         sourceCanvas: target ? relOf(target) : currentInfo.sourceCanvas,
@@ -2693,6 +2994,7 @@ registerAppTool(
         version: nextVersion,
         rolledBackFrom: targetVersion,
         whatSolved: snapshotInfo.whatSolved,
+        understanding,
         howTo: snapshotInfo.howTo,
         boundary: snapshotInfo.boundary,
         revisions,
@@ -2739,6 +3041,7 @@ registerAppTool(
           versions,
         },
       };
+      });
     } catch (err) {
       return fail(err.message || String(err));
     }
@@ -2789,7 +3092,7 @@ server.registerTool(
     description: [
       "只读返回一张画布的编排状态：问题锚点、当前待定前沿卡、受阻数、主干卡、半折抽屉、待审提案数、待确认操作数、本轮剩余预算与侦探告警。",
       "调用它比读全量节点便宜，先用它决定下一步，再动 apply_layout_ops。",
-      "预算由服务端强制：单轮最多 5 张新卡、结论卡最多 2 张、单卡正文最多 120 字；本工具不写盘、不写日志。",
+      "预算由服务端强制：单轮最多 24 张新卡、结论卡最多 12 张、单卡正文最多 800 字；本工具不写盘、不写日志。",
     ].join(""),
     inputSchema: {
       canvasPath: z.string().optional().describe("画布路径，省略则用默认画布"),
@@ -2798,7 +3101,7 @@ server.registerTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
       const data = await readCanvas(target);
       const state = buildCanvasState(relOf(target), data);
       const lines = [
@@ -2824,7 +3127,7 @@ function isBlueprintPayload(op, meta) {
   return role === "frameless-media";
 }
 
-/** 预算闸门：超一条就整批拒绝，绝不写半张；蓝图只豁免单卡 120 字，改受 20000 字符上限约束。 */
+/** 预算闸门：超一条就整批拒绝，绝不写半张；蓝图只豁免单卡 800 字，改受 20000 字符上限约束。 */
 function assertWithinBudget(ops, { meta = null } = {}) {
   let cards = 0;
   let conclusions = 0;
@@ -2837,7 +3140,8 @@ function assertWithinBudget(ops, { meta = null } = {}) {
     if (kind === "addCard" || kind === "addConclusion") {
       cards += 1;
       const role = ROLES.includes(op.role) ? op.role : "card";
-      if (kind === "addConclusion" || role === "spine" || role === "card") conclusions += 1;
+      // 只有明确的结论（addConclusion 或 role: spine）才计入结论上限；默认普通卡不再误算。
+      if (kind === "addConclusion" || role === "spine") conclusions += 1;
     }
     if (kind === "addCard" || kind === "addConclusion" || kind === "updateCard" || kind === "proposeEdit") {
       const len = charLen(op.text);
@@ -2858,7 +3162,7 @@ function assertWithinBudget(ops, { meta = null } = {}) {
     throw new Error(`本轮要新增 ${cards} 张卡，超过单轮 ${HARD_BUDGET.maxCards} 张硬上限，整批拒绝：一张都没写。请拆成多轮，或先把草稿折进抽屉。`);
   }
   if (conclusions > HARD_BUDGET.maxConclusions) {
-    throw new Error(`本轮要落 ${conclusions} 张结论卡（role 为 spine 或 card，或 addConclusion），超过单轮 ${HARD_BUDGET.maxConclusions} 张硬上限，整批拒绝：一张都没写。结论一次给太多，人会全部接受或全部拒绝。`);
+    throw new Error(`本轮要落 ${conclusions} 张结论卡（role 为 spine 或 addConclusion），超过单轮 ${HARD_BUDGET.maxConclusions} 张硬上限，整批拒绝：一张都没写。结论一次给太多，人会全部接受或全部拒绝。`);
   }
   if (longest > HARD_BUDGET.maxCharsPerCard) {
     throw new Error(`${longestNote} 正文 ${longest} 字，超过单卡 ${HARD_BUDGET.maxCharsPerCard} 字硬上限，整批拒绝：一张都没写。请先拆成两张卡，或把细节折进抽屉。`);
@@ -2921,6 +3225,8 @@ function emptyDiff() {
     unstacked: [],
     stackedInto: [],
     removedFromStack: [],
+    layouts: [],
+    selfRevised: [],
   };
 }
 
@@ -2951,6 +3257,12 @@ function applyOps(canvas, meta, ops, actor) {
   };
   const sideFor = (op, sides) => (SIDES.includes(op.fromSide) ? op.fromSide : sides.fromSide);
   const targetSideFor = (op, sides) => (SIDES.includes(op.toSide) ? op.toSide : sides.toSide);
+  // 机器人自己新建、未锁定、未经人类编辑过的草稿卡：智能保护下允许增量修订与移动。
+  const robotDraftOf = (id) => {
+    const entry = meta.nodesMeta[id] && typeof meta.nodesMeta[id] === "object" ? meta.nodesMeta[id] : {};
+    const originKind = entry.origin && typeof entry.origin === "object" ? entry.origin.kind : "";
+    return (originKind === "robot" || originKind === "ai") && entry.locked !== true && entry.humanEdited !== true;
+  };
 
   ops.forEach((rawOp, index) => {
     const op = rawOp && typeof rawOp === "object" ? rawOp : {};
@@ -2996,6 +3308,11 @@ function applyOps(canvas, meta, ops, actor) {
           archiveTier: ARCHIVE_TIERS.includes(op.archiveTier) ? op.archiveTier : "open",
           origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
         };
+        if (typeof op.title === "string") {
+          const title = Array.from(op.title.replace(/\s+/g, " ").trim()).slice(0, 120).join("");
+          if (title) entry.title = title;
+        }
+        if (actor === "human") entry.humanEdited = true;
         if (FRONTIER_STATUSES.includes(op.frontierStatus)) entry.frontierStatus = op.frontierStatus;
         if (typeof op.frontierId === "string" && op.frontierId) entry.frontierId = op.frontierId;
         if (Array.isArray(op.dependsOn)) {
@@ -3046,6 +3363,7 @@ function applyOps(canvas, meta, ops, actor) {
           archiveTier: ARCHIVE_TIERS.includes(op.archiveTier) ? op.archiveTier : "open",
           origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
         };
+        if (actor === "human") meta.nodesMeta[group.id].humanEdited = true;
         createdIds.add(group.id);
         diff.addedNodes.push(group.id);
         return;
@@ -3268,24 +3586,107 @@ function applyOps(canvas, meta, ops, actor) {
           return;
         }
         if (robot && mode === "smart_guard") {
-          // 智能保护：改旧卡不直接覆盖，先出描图纸等人工点「印入」。
+          if (!robotDraftOf(id)) {
+            // 智能保护：改人类旧卡不直接覆盖，先出描图纸等人工点「印入」。
+            meta.proposals.push({
+              id: newId(),
+              targetNodeId: id,
+              kind: "rewrite",
+              summary: `改写「${firstLineOf(node)}」`,
+              beforeText: String(node.text ?? node.label ?? ""),
+              afterText: text,
+              createdAt: new Date().toISOString(),
+              origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
+            });
+            diff.proposals.push(meta.proposals[meta.proposals.length - 1].id);
+            return;
+          }
+          diff.selfRevised.push(id);
+        }
+        if (node.type === "text") node.text = text;
+        else if (node.type === "group") node.label = text;
+        else throw new Error(`${at}（updateCard）这张节点不是文本卡，改不了正文：${node.type}`);
+        if (actor === "human") meta.nodesMeta[id] = { ...(meta.nodesMeta[id] || {}), humanEdited: true };
+        diff.updatedNodes.push(id);
+        return;
+      }
+
+      case "moveNode": {
+        const id = String(op.nodeId || "");
+        const node = getNode(canvas, id);
+        if (!node) throw new Error(`${at}（moveNode）找不到节点：${id || "空"}`);
+        assertUnlocked(meta, id);
+        const nextX = Number(op.x);
+        const nextY = Number(op.y);
+        if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) {
+          throw new Error(`${at}（moveNode）缺少有效的 x / y 坐标`);
+        }
+        const x = snap8(nextX);
+        const y = snap8(nextY);
+        if (robot && mode === "step_intercept") {
+          queue(index, op, kind, "逐步拦截模式：机器人移动旧卡先进入待确认队列，位置未动");
+          return;
+        }
+        if (robot && mode === "smart_guard" && !robotDraftOf(id)) {
           meta.proposals.push({
             id: newId(),
             targetNodeId: id,
-            kind: "rewrite",
-            summary: `改写「${firstLineOf(node)}」`,
+            kind: "move",
+            summary: `移动「${firstLineOf(node)}」到 (${x}, ${y})`,
             beforeText: String(node.text ?? node.label ?? ""),
-            afterText: text,
+            afterText: String(node.text ?? node.label ?? ""),
+            fromX: node.x,
+            fromY: node.y,
+            toX: x,
+            toY: y,
             createdAt: new Date().toISOString(),
             origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
           });
           diff.proposals.push(meta.proposals[meta.proposals.length - 1].id);
           return;
         }
-        if (node.type === "text") node.text = text;
-        else if (node.type === "group") node.label = text;
-        else throw new Error(`${at}（updateCard）这张节点不是文本卡，改不了正文：${node.type}`);
+        if (robot && mode === "smart_guard") diff.selfRevised.push(id);
+        node.x = x;
+        node.y = y;
+        if (actor === "human") meta.nodesMeta[id] = { ...(meta.nodesMeta[id] || {}), humanEdited: true };
         diff.updatedNodes.push(id);
+        return;
+      }
+
+      case "layoutSpine":
+      case "layoutMindmap": {
+        if (robot && mode === "step_intercept") {
+          queue(index, op, kind, "逐步拦截模式：机器人程序化布局先进入待确认队列，整组未落");
+          return;
+        }
+        const plan = kind === "layoutSpine" ? planSpineLayout(canvas, op) : planMindmapLayout(canvas, op);
+        for (const node of plan.nodes) {
+          if (getNode(canvas, node.id)) throw new Error(`${at}（${kind}）节点 id 与现有节点重复：${node.id}`);
+        }
+        const planNodeIds = plan.nodes.map((node) => node.id);
+        const planEdgeIds = plan.edges.map((edge) => edge.id);
+        canvas.nodes.push(...plan.nodes);
+        canvas.edges.push(...plan.edges);
+        for (const [id, entry] of Object.entries(plan.nodesMeta || {})) {
+          const merged = {
+            ...entry,
+            origin: { kind: actor, ref: String(op.originRef || "apply_layout_ops") },
+          };
+          if (actor === "human") merged.humanEdited = true;
+          meta.nodesMeta[id] = { ...(meta.nodesMeta[id] || {}), ...merged };
+          createdIds.add(id);
+        }
+        for (const [id, entry] of Object.entries(plan.edgesMeta || {})) {
+          meta.edgesMeta[id] = { ...(meta.edgesMeta[id] || {}), ...entry };
+        }
+        diff.addedNodes.push(...planNodeIds);
+        diff.addedEdges.push(...planEdgeIds);
+        diff.layouts.push({
+          op: kind,
+          nodeIds: planNodeIds,
+          edgeIds: planEdgeIds,
+          understandingZoneY: plan.understandingZoneY,
+        });
         return;
       }
 
@@ -3310,13 +3711,21 @@ function applyOps(canvas, meta, ops, actor) {
           return;
         }
         assertUnlocked(meta, node.id);
-        if (node.type === "text") node.text = proposal.afterText;
-        else if (node.type === "group") node.label = proposal.afterText;
-        else {
+        const hasMove = proposal.toX != null && proposal.toY != null
+          && Number.isFinite(Number(proposal.toX)) && Number.isFinite(Number(proposal.toY));
+        if (hasMove) {
+          node.x = snap8(Number(proposal.toX));
+          node.y = snap8(Number(proposal.toY));
+        } else if (node.type === "text") {
+          node.text = proposal.afterText;
+        } else if (node.type === "group") {
+          node.label = proposal.afterText;
+        } else {
           meta.proposals.splice(idx, 1);
           skip(index, kind, "目标节点不是文本卡，提案未套用");
           return;
         }
+        meta.nodesMeta[node.id] = { ...(meta.nodesMeta[node.id] || {}), humanEdited: true };
         meta.proposals.splice(idx, 1);
         diff.acceptedProposals.push(pid);
         diff.updatedNodes.push(node.id);
@@ -3337,6 +3746,10 @@ function applyOps(canvas, meta, ops, actor) {
           const node = getNode(canvas, id);
           if (!node) throw new Error(`${at}（stack）找不到节点：${id}`);
           if (node.type === "group") throw new Error(`${at}（stack）分组框不能收进牌堆：${id}`);
+          const entry = meta.nodesMeta && meta.nodesMeta[id];
+          if (entry && entry.role === "problem") {
+            throw new Error(`${at}（stack）问题卡是画布起点锚点，不能收进普通文件夹：${id}`);
+          }
           if (isStackEntry(meta, id)) throw new Error(`${at}（stack）牌堆不能再套进另一个牌堆：${id}`);
           // 锁卡红线先于排队判定：锁住的卡任何通道都不得被强行合拢。
           assertUnlocked(meta, id);
@@ -3379,6 +3792,7 @@ function applyOps(canvas, meta, ops, actor) {
         const plan = planUnstack(canvas, meta, { stackId });
         removeNodes(canvas, plan.removedNodeIds);
         meta.nodesMeta = plan.nodesMeta;
+        if (Array.isArray(plan.annotations)) meta.annotations = plan.annotations;
         diff.unstacked.push({ stackId, memberIds: plan.memberIds });
         return;
       }
@@ -3392,6 +3806,10 @@ function applyOps(canvas, meta, ops, actor) {
         const node = getNode(canvas, nodeId);
         if (!node) throw new Error(`${at}（addToStack）找不到节点：${nodeId || "空"}`);
         if (node.type === "group") throw new Error(`${at}（addToStack）分组框不能收进牌堆：${nodeId}`);
+        const nodeEntry = meta.nodesMeta && meta.nodesMeta[nodeId];
+        if (nodeEntry && nodeEntry.role === "problem") {
+          throw new Error(`${at}（addToStack）问题卡是画布起点锚点，不能收进普通文件夹：${nodeId}`);
+        }
         if (isStackEntry(meta, nodeId)) throw new Error(`${at}（addToStack）牌堆不能再套进另一个牌堆：${nodeId}`);
         // 叠与被收的卡两头都查锁：锁住的卡不得被机器人强行合拢。
         assertUnlocked(meta, nodeId);
@@ -3420,14 +3838,26 @@ function applyOps(canvas, meta, ops, actor) {
           queue(index, op, kind, "逐步拦截模式：机器人移出牌堆先进入待确认队列，本张未移");
           return;
         }
-        const plan = planRemoveFromStack(canvas, meta, { stackId, nodeId });
+        const plan = planRemoveFromStack(canvas, meta, { stackId, nodeId, dropPos: op.dropPos });
         meta.nodesMeta = plan.nodesMeta;
+        if (plan.dropPos) {
+          // 附带落点：把移出的卡放到请求的流坐标上（8px 栅格）。
+          const moved = getNode(canvas, nodeId);
+          if (moved) {
+            moved.x = snap8(plan.dropPos.x);
+            moved.y = snap8(plan.dropPos.y);
+            diff.updatedNodes.push(nodeId);
+          }
+        }
+        if (Array.isArray(plan.removedNodeIds) && plan.removedNodeIds.length) {
+          removeNodes(canvas, plan.removedNodeIds);
+        }
         diff.removedFromStack.push({ stackId, nodeId });
         return;
       }
 
       default:
-        throw new Error(`${at}类型不认识：${kind || "空"}。支持 addCard / addConclusion / addGroup / connect / fold / unfold / lock / unlock / setPermission / decideFrontier / rejectBranch / proposeEdit / updateCard / resolveProposal / stack / unstack / addToStack / removeFromStack。`);
+        throw new Error(`${at}类型不认识：${kind || "空"}。支持 addCard / addConclusion / addGroup / connect / fold / unfold / lock / unlock / setPermission / decideFrontier / rejectBranch / proposeEdit / updateCard / moveNode / layoutSpine / layoutMindmap / resolveProposal / stack / unstack / addToStack / removeFromStack。`);
     }
   });
 
@@ -3453,10 +3883,11 @@ server.registerTool(
     title: "原子提交编排操作",
     description: [
       "一次提交一组语义操作：服务端一次校验、一次写盘、返回 diff 与最新 mtime。任何一条不合法就整批拒绝，绝不写半批。",
-      "硬规矩（服务端强制，不靠提示词）：① 单轮最多新增 5 张卡，其中结论卡（role 为 spine 或 card，或 addConclusion）最多 2 张；② 任意单卡正文最多 120 字，蓝图（role 为 frameless-media 且正文带 <svg）豁免这条、改受 20000 字符安全上限约束；③ 已锁定（locked: true）的节点一律物理拒写，删也不行；④ 写盘前校验 expectedMtimeMs，冲突直接拒，另存不覆盖。",
-      "支持操作：addCard（可用 anchorId + direction 自动算相对槽位，也可给 x/y）、addConclusion、addGroup、connect（带 semantic 与 strength，自动同步官方 label）、fold / unfold（只改 foldedGroupId 与 archiveTier，绝不删除节点 id）、lock / unlock、setPermission、decideFrontier（拍板后自动解锁前置已满足的受阻卡）、rejectBranch、proposeEdit、updateCard、resolveProposal、stack / unstack / addToStack / removeFromStack。",
+      "硬规矩（服务端强制，不靠提示词）：① 单轮最多新增 24 张卡，其中结论卡（role 为 spine 或 addConclusion）最多 12 张；② 任意单卡正文最多 800 字，蓝图（role 为 frameless-media 且正文带 <svg）豁免这条、改受 20000 字符安全上限约束；③ 已锁定（locked: true）的节点一律物理拒写，删也不行；④ 写盘前校验 expectedMtimeMs，冲突直接拒，另存不覆盖。",
+      "支持操作：addCard（可用 anchorId + direction 自动算相对槽位，也可给 x/y）、addConclusion、addGroup、connect（带 semantic 与 strength，自动同步官方 label）、fold / unfold（只改 foldedGroupId 与 archiveTier，绝不删除节点 id）、lock / unlock、setPermission、decideFrontier（拍板后自动解锁前置已满足的受阻卡）、rejectBranch、proposeEdit、updateCard、moveNode（移动节点到新坐标）、layoutSpine（横向主干布局，可带问题卡与挂载材料）、layoutMindmap（思维导图分支布局）、resolveProposal、stack / unstack / addToStack / removeFromStack。",
+      "程序化布局：layoutSpine 与 layoutMindmap 由服务端算好 8px 栅格坐标并保证零重叠，layoutSpine 还会在主干与材料最底边之下返回 understandingZoneY（个人理解自由区分隔线），只留空白区、不替人自动生成理解区成品卡。",
       "牌堆（stack）：成员表至少 2 张非分组、非叠本身的节点；成叠只在 .meta.json 记 role: stack、stackTitle、collapsed、memberIds、fanLayout 与成员的 stackId / stackOrder / originPos，并在 .canvas 里落一张轻量代表卡；所有成员的原生 x / y / width / height 与 edges 自始至终一个字都不动。unstack 只删代表卡并清掉成员标记，拆完原位无损复原；addToStack / removeFromStack 同样只改元数据。四个操作都过锁卡与写入守卫：锁住的卡不得被强行合拢或拆散，step_intercept 下机器人只能排队。",
-      "人机边界：不带宿主凭证的调用一律按机器人处理，自报 actor: \"human\" 无效。机器人不能解锁、切权限档、拍板、否掉分支，也不能把「自己新建的节点」之外的卡上锁；提案的「印入」只能由人点。smart_guard 下改写旧卡只写进 proposals；step_intercept 下新增、连线、折叠、展开与改写一律排进待确认队列，不直接落盘。",
+      "人机边界：不带宿主凭证的调用一律按机器人处理，自报 actor: \"human\" 无效。机器人不能解锁、切权限档、拍板、否掉分支，也不能把「自己新建的节点」之外的卡上锁；提案的「印入」只能由人点。smart_guard 下改写或移动人类创建、人类改过（humanEdited: true）或没有 AI 来源标记的卡只写进 proposals 等人工点「印入」；AI 自己创建、未锁定且未经人类编辑过的草稿卡可直接修订与移动并记入成长日志；step_intercept 下新增、连线、折叠、展开与改写一律排进待确认队列，不直接落盘。",
       "dryRun: true 时只试算不落盘：预算、权限、锁卡、mtime 全部照常校验，返回同一份 diff 供先看后提交，磁盘与成长日志一律不动。",
     ].join(""),
     inputSchema: {
@@ -3471,7 +3902,8 @@ server.registerTool(
   },
   async (args) => {
     try {
-      const target = resolveCanvasPath(args && args.canvasPath);
+      const target = await resolveCanvasPathReal(args && args.canvasPath);
+      return await withFileLock(target, async () => {
       const stat = await statSafe(target);
       const currentMtime = stat ? stat.mtimeMs : 0;
       const expected = args && args.expectedMtimeMs;
@@ -3516,6 +3948,8 @@ server.registerTool(
       if (diff.pendingOps.length) notes.push(`排队 ${diff.pendingOps.length} 个操作`);
       if (diff.acceptedProposals.length) notes.push(`印入提案 ${diff.acceptedProposals.length} 条`);
       if (diff.rejectedProposals.length) notes.push(`掀开提案 ${diff.rejectedProposals.length} 条`);
+      if (diff.selfRevised.length) notes.push(`机器人修订自建草稿 ${new Set(diff.selfRevised).size} 张`);
+      if (diff.layouts.length) notes.push(`程序化布局 ${diff.layouts.length} 组`);
       const result = await guardWrite({
         actor,
         mode: data.meta.permissionMode,
@@ -3524,7 +3958,7 @@ server.registerTool(
         targetIds: [...new Set([...diff.updatedNodes, ...stackGuardTargetIds(diff)])],
         existingIds: knownIds,
         ops,
-        expectedMtimeMs: data.mtimeMs,
+        expectedMtimeMs: typeof expected === "number" && Number.isFinite(expected) ? expected : data.mtimeMs,
         target,
         canvas: data.canvas,
         growth: {
@@ -3564,6 +3998,8 @@ server.registerTool(
         folded: diff.folded.length,
         proposals: diff.proposals.length,
         pendingOps: diff.pendingOps.length,
+        selfRevised: diff.selfRevised.length,
+        layouts: diff.layouts.length,
         alerts,
       });
       const lines = [
@@ -3571,9 +4007,13 @@ server.registerTool(
         diff.stacked.length || diff.unstacked.length || diff.stackedInto.length || diff.removedFromStack.length
           ? `牌堆：成叠 ${diff.stacked.length} 组 · 拆叠 ${diff.unstacked.length} 组 · 叠入 ${diff.stackedInto.length} 张 · 移出 ${diff.removedFromStack.length} 张（成员坐标与连线原样保留）`
           : "",
+        diff.layouts.length
+          ? `程序化布局：${diff.layouts.map((item) => `${item.op}（${item.nodeIds.length} 节点，理解区线 y=${item.understandingZoneY}）`).join("、")}`
+          : "",
         `权限 ${result.meta.permissionMode}｜待审提案 ${result.meta.proposals.length} 条｜待确认操作 ${result.meta.pendingOps.length} 条｜mtime ${result.mtimeMs}`,
         diff.unlockedFrontier.length ? `拍板后自动升为前沿：${diff.unlockedFrontier.join("、")}` : "",
         diff.pendingOps.length ? `已排队 ${diff.pendingOps.length} 个操作，等人放行` : "",
+        diff.selfRevised.length ? `机器人修订自建草稿 ${new Set(diff.selfRevised).size} 张（已记成长日志）` : "",
         diff.skipped.length ? `被拦下 ${diff.skipped.length} 个操作：${diff.skipped.map((s) => `第 ${s.index} 个（${s.reason}）`).join("；")}` : "",
         `三文件：${result.files.canvas} · ${result.files.meta} · ${result.files.log}`,
       ].filter(Boolean);
@@ -3595,6 +4035,7 @@ server.registerTool(
           alerts,
         },
       };
+      });
     } catch (err) {
       return fail(err.message || String(err));
     }

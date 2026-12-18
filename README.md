@@ -4,9 +4,9 @@
 
 *Local-first thinking canvas for AI agents — JSON Canvas 1.0, Obsidian-compatible, permissioned MCP writes.*
 
-**给本地 AI 代理（Antigravity / Claude Code 等）的一张思考画布：文件留在你自己的文件夹里，AI 改之前要先过权限。**
+**给本地 AI 代理（Antigravity / Claude Code 等）的一张思考画布：文件留在你自己的普通文件夹里，AI 改之前要先过权限。**
 
-[中文](README.md) · [English](README_EN.md) · [定位](POSITIONING.md) · [信息架构](MESSAGE.md) · [文档索引](#文档索引)
+[中文](README.md) · [English](README_EN.md) · [定位](POSITIONING.md) · [信息架构](MESSAGE.md) · [更新日志](CHANGELOG.md) · [文档索引](#文档索引)
 
 [![CI](https://github.com/Dragon-01-you/xh-draftboard/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragon-01-you/xh-draftboard/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -18,21 +18,30 @@
 
 ## 这是什么
 
-一张存在你电脑本地普通文件夹里、可以挂在任意支持 MCP 的 AI 代理旁边的**无限思考画布**。
+一张存在你电脑本地普通文件夹里、可以挂在任意支持 MCP 的 AI 代理旁边的**无限思考画布**（现也支持浏览器独立本地启动）。
 
-- **数据是开放文件**：标准 JSON Canvas 1.0 的 `.canvas`（Obsidian 原生能打开），样式与审批扩展另存同名 `.canvas.meta.json`；
-- **AI 写入有边界**：本地 MCP 服务是唯一写者，三档权限（完全开放 / 智能保护 / 逐步拦截）+ 节点锁定 + 改前审批 + 时间戳冲突拒写；
-- **教法不在代码里**：`DEFAULT-AGENT-PLAYBOOK.md` 是极薄总控，`test-vault/skills/*.card.md` 是带 `trigger` 的方法卡，增删改卡片即换教法。
+- **数据是开放文件**：标准 JSON Canvas 1.0 的 `.canvas`（Obsidian 原生能打开），锁定、提案、画笔与审批扩展另存同名 `.canvas.meta.json`；
+- **AI 写入有边界**：本地 `server.mjs` 是唯一写者，三档权限（完全开放 / 智能保护 / 逐步拦截）+ 节点锁定 + 改前审批 + `mtimeMs` 冲突另存副本 + `fs.realpath` 真实路径防穿越；
+- **教法不在代码里**：`DEFAULT-AGENT-PLAYBOOK.md` 是极薄总控，`skills/*.card.md` 是带 `trigger` 的知识卡片，增删改卡片即换教法。
 
 ### 它能回答 5 个问题
 
 | # | 你会问 | 这里怎么答 |
 |:---:|---|---|
-| 1 | 本地 AI 能不能直接改我的画布？ | 能，但要过三档权限、节点锁定与改前审批（`mcp-canvas-app/server.mjs`） |
-| 2 | 数据存在哪、会不会锁死？ | 本地普通文件夹里的 `.canvas` 文件，Obsidian 随时打开，导出即目录 |
-| 3 | 换一套教学方法要改代码吗？ | 不用，改 `test-vault/skills/*.card.md` 方法卡即可 |
-| 4 | 只能用 Antigravity 吗？ | 任何支持 MCP 的宿主都能连；画布是单文件 `dist/app.html`（<1 MiB，零外链） |
-| 5 | AI 改乱了怎么办？ | 改前审批 + 30 步快照撤销 + 外部改动冲突拒写另存 `.conflict.canvas` |
+| 1 | 本地 AI 能不能直接改我的画布？ | 能，但要过三档权限、节点锁定、冲突检测与改前审批（`mcp-canvas-app/server.mjs`） |
+| 2 | 数据存在哪、会不会锁死？ | 本地普通文件夹里的 `.canvas` 文件，Obsidian 随时打开，复制文件夹即带走全套资产 |
+| 3 | 换一套教学方法要改代码吗？ | 不用，编辑 `skills/*.card.md` 知识卡片即可 |
+| 4 | 必须依赖特定宿主吗？ | 不必须。任何 MCP 宿主都能连 `server.mjs`；也可以在本地跑 `npm run standalone` 用常规浏览器打开独立可读写工作台 |
+| 5 | AI 改乱或同时写冲突了怎么办？ | 改前审批 + 30 步快照撤销 + 并发写互斥锁 + 过期 `mtimeMs` 冲突拒写另存带毫秒时间戳的 `.conflict-*.canvas` |
+
+## 核心特性（Spec v2.0 已实现并验收）
+
+- **全站统一 Flexoki 亮 / 暗双模配色**：玄关、知识卡片标本库、思考画布、右侧滑入栏与导览页共享同一套 Flexoki 暖墨纸色板（全仓零 `#FFFFFF` 纯白），玄关暗墨暖橙 `Skill` 文件夹与主题匣同一视觉秩序，另提供 `src/ui/theme-config.js` 支持未来自定义颜色与默认字体覆写。
+- **零依赖「帆船滚动目录（`SailingToc`）」交互导览**：点击玄关 `00 · 导览 ↗` 即可交互体验拖放素材、画笔圈注、分组收成文件夹、拖出成员、穿透搜索与知识卡片收口，也可切换 16 节航线演示（含 64×64 线描帆船、半隐式 Euler 弹簧、同一长章节上下双向转向与减动效直跳）。
+- **右侧可调宽滑入读写栏 + 大文件分段只读**：双击长文本、代码、PDF 或原理蓝图，从右侧平滑滑出读写栏（左半边画布全程可见且可平移缩放，窄屏自动铺满），保存编辑后卡片宽高严格锁定不撑高；15 万字大长文件原样入库，支持分页只读与「系统打开原文件」。
+- **多媒体拖入 + 分组一键收成文件夹 + 指针拖出**：图片（`.png/.jpg/.webp/.gif/.svg`）、短视频（`.mp4/.webm/.mov`）、PDF 与长文本可直接拖入或粘贴进画布或折叠文件夹；分组支持整组拖拽与一键「收成文件夹」（含框内图像与笔画）；点开文件夹可用鼠标直接把缩略成员拖回画布落点。
+- **自由画笔图层 + 穿透 `Ctrl+F` 搜索**：工具坞内置细笔、荧光笔与橡皮，笔画随视口平移缩放并持久化进 `.canvas.meta.json`（普通框选不误抓笔画）；`Ctrl+F` 搜索同时穿透画布卡片、文件与折叠文件夹内部成员，点击命中自动展开所在文件夹并高亮定位。
+- **知识卡片唯一收口出口与「我的理解」**：收口弹窗与标本库补齐「我的理解」独立栏并随 30 步快照历史完整版本保留；支持中英文界面切换。
 
 ## 截图
 
@@ -42,11 +51,12 @@
 
 ![混合画布：文本卡、图片卡、长文卡、分组框、待拍板卡](assets/canvas-lab.jpg)
 
-真实运行截图，画布文件是 `test-vault/05-工程思维写作.canvas` 与修复测试用的混合画布。
+实际演示截图，画布来自 `test-vault/05-工程思维写作.canvas` 与混合测试画布。
 
 ## 目录
 
 - [这是什么](#这是什么)
+- [核心特性（Spec v2.0 已实现并验收）](#核心特性spec-v20-已实现并验收)
 - [截图](#截图)
 - [快速开始](#快速开始)
 - [工作原理](#工作原理)
@@ -66,26 +76,29 @@
 
 | 依赖 | 版本 | 说明 |
 |---|---|---|
-| Node.js | ≥ 20 | 运行本地 MCP 服务与构建脚本 |
+| Node.js | ≥ 20 | 运行本地 MCP 服务、独立 HTTP 桥与构建脚本 |
 | npm | ≥ 10 | 安装依赖（`npm ci`） |
-| 一个支持 MCP 的宿主 | — | Antigravity（右侧 aux_pane）、Claude Code、Cursor 等 |
+| 宿主或现代浏览器 | — | 支持任意 MCP 宿主，或直接用 `npm run standalone` 配本机浏览器打开 |
 
 ### 三步上手
 
 ```bash
-# 1. 安装依赖，跑通 75 组冒烟断言
+# 1. 安装依赖，跑通全部 99 组冒烟断言
 cd mcp-canvas-app
 npm ci
 npm test
 
-# 2. 启动本地 MCP 服务（画布唯一写者）
+# 2A. 浏览器独立模式（最直观：起本地桥，自动接入真实读写与本地测试库）
+npm run standalone
+
+# 2B. 或作为本地 MCP 服务接入 AI 宿主（画布唯一写者）
 node server.mjs --root ../test-vault
 
-# 3. 重新构建单文件画布（可选；产物 dist/app.html 约 868 KiB，零外链）
+# 3. 重新构建单文件画布（可选；产物 dist/app.html 约 987 KiB，零外链）
 npm run build
 ```
 
-在宿主里登记这个 MCP 服务（路径换成你的绝对路径）：
+在支持 MCP 的宿主里登记服务（路径换成你的绝对路径）：
 
 ```json
 {
@@ -101,43 +114,51 @@ npm run build
 }
 ```
 
-`--root` 指向你的画布目录，不给就默认用仓库里的 `test-vault/`。不想接宿主，也可以直接用浏览器打开 `mcp-canvas-app/dist/app.html` 独立预览（只读，写入需要宿主凭证）。
+`--root` 指向你的画布目录，不给就默认用仓库里的 `test-vault/`。本地独立体验推荐直接跑 `npm run standalone`（底层仍复用同一 `server.mjs` 单写者保障）；直接双击打开 `dist/app.html` 则以离线预览方式工作：
+
+```bash
+# 指定自定义工作区目录与端口在浏览器中独立使用
+cd mcp-canvas-app
+node standalone-server.mjs --root /absolute/path/to/your-vault --port 5180
+```
 
 ## 工作原理
 
 ```mermaid
 flowchart LR
-    H["MCP 宿主<br/>Antigravity / Claude Code 等"] <--> S["本地 MCP 服务 server.mjs<br/>唯一写者 · 权限判定 · 冲突检测"]
+    H["MCP 宿主 / 独立浏览器桥<br/>Antigravity · Claude Code · standalone-server"] <--> S["本地 MCP 服务 server.mjs<br/>唯一写者 · 权限判定 · 互斥锁 · 冲突检测"]
     S <--> C["xxx.canvas<br/>标准 JSON Canvas 1.0"]
-    S <--> M["xxx.canvas.meta.json<br/>样式 · 权限档 · 审批记录"]
-    S --> A["dist/app.html<br/>单文件画布（React + @xyflow/react）"]
+    S <--> M["xxx.canvas.meta.json<br/>权限 · 锁定 · 文件夹 · 画笔"]
+    S --> A["dist/app.html<br/>单文件工作台（React + @xyflow/react）"]
     C -. "Obsidian 原生可开" .-> O["Obsidian"]
 ```
 
 | 层 | 是什么 | 文件 |
 |---|---|---|
-| 底层软件 | 只守物理安全与开放零件，不写死教学步骤 | `mcp-canvas-app/` |
+| 底层软件 | 只守物理安全与开放零件，不写死固定步骤 | `mcp-canvas-app/` |
 | 极薄总控 | 会话前检、按词匹配、模糊度路由、外部模型边界 | `DEFAULT-AGENT-PLAYBOOK.md` |
-| 可替换方法卡 | 每张带 `trigger` 与「解决什么 / 怎么做 / 适用边界」 | `test-vault/skills/*.card.md` |
+| 可替换知识卡片 | 每张带 `trigger` 与「解决什么 / 我的理解 / 怎么做 / 适用边界」 | `test-vault/skills/*.card.md` |
 
 **三档写入权限**（顶部胶囊随时切换）：
 
 | 档位 | 手写 / 锁定节点 | 改、移、删旧卡 | 空白区新增 |
 |---|---|---|---|
 | 完全开放 | 可改，可一键撤销 | 直接落位 | 直接落位 |
-| 智能保护（默认） | 禁碰 | 先预览审批 | 放行，可撤销 |
+| 智能保护（默认） | 禁碰 | 先预览审批 | 放行，可撤销（AI 自建未人改草稿可改） |
 | 逐步拦截 | 禁碰 | 每步先确认 | 每步先确认 |
 
 ## 技术实现
 
 | 技术 | 用途 |
 |---|---|
-| Node.js + `@modelcontextprotocol/sdk` | 本地 stdio MCP 服务（17 个工具）与 MCP App 资源 |
+| Node.js + `@modelcontextprotocol/sdk` | 本地 stdio MCP 服务与工具集 |
 | `@modelcontextprotocol/ext-apps` | 宿主侧栏挂载与双向同步 |
-| React 18 + `@xyflow/react` | 无限画布、节点、连线、缩放 |
-| `esbuild` | 打包成单文件 `dist/app.html`（零外链，< 1 MiB） |
+| `standalone-server.mjs` | 本地 HTTP 桥接与资产直传，复用 `server.mjs` 单写者 |
+| React 18 + `@xyflow/react` | 无限画布、节点、连线、语义缩放与多选 |
+| `SailingTocEngine`（零第三方依赖） | 原生物理弹簧 + SVG 航线与帆船交互导览 |
+| `esbuild` | 打包成单文件 `dist/app.html`（零外链、零 `<iframe>`、<= 2 MiB，当前 987.3 KiB） |
 | JSON Canvas 1.0 | 画布文件格式，Obsidian 原生兼容 |
-| 冒烟断言脚本 | `mcp-canvas-app/test/smoke.test.mjs`，75 组断言，全程在临时目录跑 |
+| 冒烟断言脚本 | `mcp-canvas-app/test/smoke.test.mjs`，99 组断言全程在临时目录运行 |
 
 ## 对比同类项目
 
@@ -146,59 +167,44 @@ flowchart LR
 | 本地普通文件夹 / 开放格式 | ✅ JSON Canvas 1.0 | ✅ | ❌ 云端 | ❌ 云端 |
 | AI 通过 MCP 读写同一份画布 | ✅ | ❌ 无官方接口 | ⚠️ 云端 AI | ⚠️ 有 AI，无写入授权 |
 | AI 写入审批 / 节点锁定 | ✅ 三档权限 | ❌ | ❌ | ❌ |
-| 方法卡可替换（改教法不改代码） | ✅ | ❌ | ❌ | ❌ |
+| 知识卡片可替换（改教法不改代码） | ✅ | ❌ | ❌ | ❌ |
 | 多人实时协作 | ❌ | ❌ | ⚠️ | ✅ |
 | 移动端 / 云同步 | ❌ | ⚠️ | ✅ | ✅ |
-| 成熟度 | 🚧 开发中 v1.x | ✅ 多年 | ✅ | ✅ |
+| 成熟度 | 🚧 开发中 v1.x / Spec v2.0 | ✅ 多年 | ✅ | ✅ |
 
 ## 实际案例
 
 `test-vault/05-工程思维写作.canvas` 是一张完整教学样张：把「我觉得」改写成「约束下的选择」。
 
-画布文件就是下面这样的 JSON Canvas 1.0（节选）：
-
-```json
-{
-  "nodes": [
-    { "id": "b_overview", "type": "text", "x": 36, "y": 36, "width": 864, "height": 298,
-      "text": "<svg viewBox=\"0 0 1040 360\" ...>" }
-  ],
-  "edges": [
-    { "id": "e_overview_case", "fromNode": "b_overview", "fromSide": "bottom",
-      "toNode": "b_case", "toSide": "top", "toEnd": "arrow", "label": "拿一个真实选择来量" }
-  ]
-}
-```
-
 - 4 张内联 SVG 矢量蓝图（总图 / 案例板 / 改写板 / 自检表）+ 6 张卡片 + 4 条带标签的连线 + 1 个分组框；
-- 11 个节点、1 张待拍板前沿卡、1 张 363 字范文长文卡（双击进居中纸面读全文）；
-- 夜间模式下 0 个写死白底的矩形，线字自动跟主题变色；
-- 另有 `test-vault/01-实战测试画布.canvas` 与 4 张方法卡（模糊需求澄清 / 双向钢人论证 / 报错三层纠偏 / 撤助重做与收口）。
+- 11 个节点、1 张待拍板前沿卡、1 张范文长文卡（双击在右侧滑入读写栏读全文）；
+- 夜间模式下自动将铺底白矩形替换为语义纸色变量，零刺眼白块；
+- 另有 `test-vault/skills/` 下的 4 张默认知识卡片（模糊需求澄清 / 双向钢人论证 / 报错三层纠偏 / 撤助重做与收口）。
 
 ## 常见问题
 
 <details>
 <summary>它和 Obsidian 是什么关系？</summary>
 
-画布文件是标准 JSON Canvas 1.0，Obsidian 可以直接打开、拖动、保存。扩展样式存在同目录的 `.canvas.meta.json`，Obsidian 保存 `.canvas` 不会把它们删掉。
+画布文件是标准 JSON Canvas 1.0，Obsidian 可以直接打开、拖动、保存。锁定态、画笔标注与文件夹等扩展数据存在同目录的 `.canvas.meta.json`，Obsidian 保存 `.canvas` 不会把它们删掉。
 </details>
 
 <details>
 <summary>AI 真的会改我的东西吗？</summary>
 
-默认「智能保护」：手写内容与已锁定节点禁碰；改、移、删旧卡必须先预览审批；空白区新增放行且可撤销。每次写入都带 `expectedMtimeMs`，文件被外部改过就拒写并另存 `.conflict.canvas`。
+默认「智能保护」：人类内容、人类修改过的卡片与已锁定节点禁碰；改、移、删旧卡必须先预览审批；空白区新增与 AI 自建未锁定草稿放行且可撤销。每次写入都带 `expectedMtimeMs`，文件被外部改过就拒写并另存时间戳 `.conflict-*.canvas`。
 </details>
 
 <details>
 <summary>数据存在哪？</summary>
 
-就在你指定的 `--root` 目录里：`xxx.canvas` + `xxx.canvas.meta.json` 成对出现。没有账号，没有云数据库，MCP 服务只在本机跑 stdio。
+就在你指定的 `--root` 目录里：`xxx.canvas` + `xxx.canvas.meta.json` + `xxx.log.md` 同目录配对出现。没有账号，没有云数据库，MCP 服务只在本机运行。
 </details>
 
 <details>
-<summary>支持哪些 AI 宿主？</summary>
+<summary>支持哪些 AI 宿主与运行方式？</summary>
 
-任何支持 MCP 的宿主都能连 `server.mjs`。交互式画布（MCP App）目前挂在 Antigravity 右侧 `aux_pane`；`dist/app.html` 也可以直接打开做只读预览。
+任何支持 MCP 的宿主都能连 `server.mjs`。前端既可挂载到 Antigravity 右侧 `aux_pane`，也可直接运行 `npm run standalone` 在本地浏览器中打开完整可读写工作台。
 </details>
 
 <details>
@@ -207,52 +213,41 @@ flowchart LR
 XH = 芯火（作者代号），draftboard = 稿桌。仓库名 `xh-draftboard`，产品名「XH-思维稿桌」，两者指同一个项目。
 </details>
 
-<details>
-<summary>现在能日常用了吗？</summary>
-
-开发中（v1.2.0）。核心链路已跑通：MCP 读写、三档权限、双轨存储、方法卡、知识卡片收口与回退、75 组断言。还没做完的见[路线图](#路线图)。
-</details>
-
 ## 路线图
 
-- [x] 本地 MCP 服务 + 双轨存储（`.canvas` + `.canvas.meta.json`）
-- [x] 三档权限 / 节点锁定 / 改前审批 / 冲突拒写
-- [x] React + `@xyflow/react` 画布，单文件 < 1 MiB、零外链
-- [x] 方法卡机制：`DEFAULT-AGENT-PLAYBOOK.md` + 4 张默认卡
-- [x] 知识卡片库页、收口成卡、30 步快照与回退
-- [x] 教学样张：工程思维写作
-- [x] CI：Node 20 / 22 矩阵 + 75 组冒烟断言
-- [ ] 大长文件全文读取入口
-- [ ] 分组框真容器
-- [ ] 蓝图节点语义缩放
-- [ ] 自由画笔 / 墨迹层（方案待选）
-- [ ] 配色系统替换（Flexoki 映射）
-- [ ] 英文界面
-- [ ] V2：多文件子白板跳转
-- [ ] 一键安装的分发方式（npm / 单文件下载）
+- [x] 本地 MCP 服务 + 双轨存储（`.canvas` + `.canvas.meta.json`）+ 按文件互斥锁
+- [x] 三档权限 / 节点锁定 / 改前审批 / 冲突拒写 / 真实路径防穿越
+- [x] React + `@xyflow/react` 单文件画布（零外链、零 `<iframe>`、<= 2 MiB）
+- [x] 知识卡片机制：`DEFAULT-AGENT-PLAYBOOK.md` + `## 我的理解` + 30 步快照与回退
+- [x] 独立本地运行模式（`npm run standalone`）与多媒体（图 / 视频 / PDF / 长文本）拖入
+- [x] 右侧可调宽滑入读写栏 + 大长文件分段只读与系统打开原文件
+- [x] 统一拖拽文件夹、分组一键收成文件夹、指针拖出、自由画笔图层与穿透 `Ctrl+F` 搜索
+- [x] 全站 Flexoki 亮 / 暗双模配色（`theme-config.js`）+ 4 文件 `SailingToc` 交互导览 + 中英双语界面
+- [x] 原理蓝图远景清晰标题 + 暗夜白底语义化替换 + `Shift` 多选与锁定防误删
+- [x] CI：Node 20 / 22 矩阵 + 99 组冒烟断言
+- [ ] V2：跨文件子白板导航与更丰富的主题字体自定义面板
+- [ ] 一键安装的分发方式（npm / 预编译发布包）
 
 ## 参与贡献
 
-见 [CONTRIBUTING.md](CONTRIBUTING.md)。改完代码先在 `mcp-canvas-app/` 里跑 `npm test`（75 组断言，全部在临时目录跑，不会碰 `test-vault/`）。
+见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [行为准则](CODE_OF_CONDUCT.md)。改完代码先在 `mcp-canvas-app/` 里跑 `npm run build && npm test`（99 组断言，全部在临时目录跑，不会碰 `test-vault/`）。
 
 ## 已知限制
 
-- 没有多人实时协作、云同步与移动端；
-- 需要本机装 Node 20+，要跑命令行；
-- 交互式画布目前只验证过 Antigravity 的 `aux_pane` 宿主；
-- 界面文字目前只有中文；
-- 项目仍在 v1.x，接口与文件格式可能微调。
+- 没有多人实时协作、云同步与移动端原生 App；
+- 需要本机安装 Node 20+ 运行服务或独立模式；
+- 项目仍在活跃迭代，内部接口与元数据细节可能微调。
 
 ## 文档索引
 
+- [规格说明书 v2.0（xh-draftboard-spec-v2.0.md）](docs/spec/xh-draftboard-spec-v2.0.md)
+- [更新日志（CHANGELOG.md）](CHANGELOG.md)
 - [定位（POSITIONING.md）](POSITIONING.md)：给谁、替代谁、凭什么
 - [信息架构（MESSAGE.md）](MESSAGE.md)：一句话、三根支柱、六条异议
-- [内部总设计（原 README）](docs/design/MASTER-DESIGN.md)：总目标锁、架构拍板、v1.2 交互补丁
+- [内部总设计](docs/design/MASTER-DESIGN.md)：架构拍板与核心边界
 - [架构决策记录](docs/adr/)：0001–0005
 - [领域术语表](GLOSSARY.md)
 - [默认智能体总控手册](DEFAULT-AGENT-PLAYBOOK.md)
-- [开发规格](docs/spec/canvas-mvp-spec-v1.1.md)
-- [修复记录与教学样张说明](docs/demo/v3.4-修复记录与教学样张说明.md)
 - [给 AI 的机器入口（llms.txt）](llms.txt)
 
 ## 许可

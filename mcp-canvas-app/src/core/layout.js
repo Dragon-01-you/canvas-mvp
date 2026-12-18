@@ -11,11 +11,13 @@ import {
   createEdge,
   createEmptyMeta,
   makeSummary,
+  newId,
+  ROLES,
 } from "./canvas-store.js";
 
 const GRID = 8;
 const ZONE_COLOR = "#A49E96";
-const ACCENT = "#E8540F";
+const ACCENT = "#BC5215";
 
 /** 新建画布的唯一默认起手：偏左上方一张问题锚点卡。 */
 export const ANCHOR_SEED = Object.freeze({ x: 80, y: 80, width: 380, height: 180 });
@@ -404,4 +406,351 @@ export function autoSides(fromNode, toNode) {
     return bx >= ax ? { fromSide: "right", toSide: "left" } : { fromSide: "left", toSide: "right" };
   }
   return by >= ay ? { fromSide: "bottom", toSide: "top" } : { fromSide: "top", toSide: "bottom" };
+}
+
+// —— 程序化双布局：横向主干与思维导图 ——
+
+const PLAN_GAP = 64;
+const PLAN_MAT_GAP = 40;
+const PLAN_UNDERSTANDING_GAP = 120;
+const PLAN_PAD = 24;
+const PLAN_SHIFT_GAP = 96;
+const MIND_H_GAP = 96;
+const MIND_V_GAP = 32;
+
+function planTitleOf(value) {
+  const clean = String(value ?? "").replace(/\s+/g, " ").trim();
+  return clean ? Array.from(clean).slice(0, 120).join("") : "";
+}
+
+function planTextOf(item, fallback = "（未命名）") {
+  const text = String(item && item.text != null ? item.text : "").trim();
+  if (text) return text;
+  return planTitleOf(item && item.title) || fallback;
+}
+
+function planSizeOf(item, defaultWidth, defaultHeight) {
+  const width = Number(item && item.width) > 0 ? Number(item.width) : defaultWidth;
+  const height = Number(item && item.height) > 0 ? Number(item.height) : defaultHeight;
+  return {
+    width: Math.max(120, snap8(width)),
+    height: Math.max(80, snap8(height)),
+  };
+}
+
+function planRectsOverlap(a, b, pad = 0) {
+  return !(
+    a.x + a.width + pad <= b.x
+    || b.x + b.width + pad <= a.x
+    || a.y + a.height + pad <= b.y
+    || b.y + b.height + pad <= a.y
+  );
+}
+
+/** 把一组局部坐标整体平移，避开画布上已有的任何节点；返回平移量。 */
+function placePlanOffset(localNodes, existing, spec) {
+  if (!localNodes.length) return { dx: 0, dy: 0 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of localNodes) {
+    minX = Math.min(minX, node.x);
+    minY = Math.min(minY, node.y);
+    maxX = Math.max(maxX, node.x + node.width);
+    maxY = Math.max(maxY, node.y + node.height);
+  }
+  const width = maxX - minX;
+  const height = maxY - minY;
+  const bounds = canvasBounds({ nodes: existing });
+  let baseX = existing.length ? bounds.x + bounds.width + 200 : 80;
+  let baseY = existing.length ? bounds.y : 80;
+  if (Number.isFinite(Number(spec && spec.originX))) baseX = Number(spec.originX);
+  if (Number.isFinite(Number(spec && spec.originY))) baseY = Number(spec.originY);
+  baseX = snap8(baseX);
+  baseY = snap8(baseY);
+  const collides = (dx, dy) => localNodes.some((node) => existing.some((other) => planRectsOverlap(
+    { x: node.x + dx, y: node.y + dy, width: node.width, height: node.height },
+    other,
+    PLAN_PAD,
+  )));
+  const dx = snap8(baseX - minX);
+  let dy = snap8(baseY - minY);
+  let tries = 0;
+  while (collides(dx, dy) && tries < 120) {
+    dy = snap8(dy + height + PLAN_SHIFT_GAP);
+    tries += 1;
+  }
+  if (collides(dx, dy)) {
+    const fallbackY = snap8(baseY - minY);
+    const fallbackX = snap8(baseX - minX + width + PLAN_SHIFT_GAP);
+    let nextY = fallbackY;
+    tries = 0;
+    while (collides(fallbackX, nextY) && tries < 120) {
+      nextY = snap8(nextY + height + PLAN_SHIFT_GAP);
+      tries += 1;
+    }
+    return { dx: fallbackX, dy: nextY };
+  }
+  return { dx, dy };
+}
+
+function finalizePlanNodes(localNodes, offset) {
+  const nodes = [];
+  const nodesMeta = {};
+  for (const item of localNodes) {
+    const node = createTextNode({
+      id: item.id,
+      x: snap8(item.x + offset.dx),
+      y: snap8(item.y + offset.dy),
+      width: item.width,
+      height: item.height,
+      text: item.text,
+      color: item.color,
+    });
+    nodes.push(node);
+    const meta = { role: item.role, archiveTier: "open" };
+    if (item.title) meta.title = item.title;
+    nodesMeta[node.id] = meta;
+  }
+  return { nodes, nodesMeta };
+}
+
+/**
+ * 横向主干布局：左侧锚定问题卡，向右等距横排主干步骤，材料挂到对应步骤正上方。
+ * 主干与材料最底边之下留出个人理解自由区（只返回坐标线，绝不自动生成成品卡）。
+ */
+export function planSpineLayout(canvasObj, spec = {}) {
+  const existing = canvasObj && Array.isArray(canvasObj.nodes) ? canvasObj.nodes : [];
+  const opts = spec && typeof spec === "object" ? spec : {};
+  const problem = opts.problem && typeof opts.problem === "object" ? opts.problem : null;
+  const steps = Array.isArray(opts.steps) ? opts.steps.filter((item) => item && typeof item === "object") : [];
+  if (!problem && !steps.length) throw new Error("layoutSpine 至少需要给 problem 或 steps");
+  const gap = Number(opts.gap) > 0 ? Math.max(16, snap8(Number(opts.gap))) : PLAN_GAP;
+  const usedIds = new Set(existing.map((node) => node.id));
+  const localNodes = [];
+  const edges = [];
+  const reserveId = (rawId, label) => {
+    let id = rawId != null ? String(rawId).trim() : "";
+    if (id && usedIds.has(id)) throw new Error(`layoutSpine ${label} id 重复：${id}`);
+    if (!id) id = newId();
+    usedIds.add(id);
+    return id;
+  };
+
+  let problemNode = null;
+  if (problem) {
+    const size = planSizeOf(problem, 360, 200);
+    problemNode = {
+      id: reserveId(problem.id, "问题卡"),
+      x: 0,
+      y: 0,
+      width: size.width,
+      height: size.height,
+      text: planTextOf(problem, "待说清的问题"),
+      role: "problem",
+      color: ACCENT,
+      title: planTitleOf(problem.title),
+    };
+  }
+
+  const stepRects = [];
+  let cursorX = problemNode ? problemNode.width + gap : 0;
+  for (const step of steps) {
+    const size = planSizeOf(step, 360, 200);
+    const materials = Array.isArray(step.materials)
+      ? step.materials.filter((item) => item && typeof item === "object")
+      : [];
+    const matSizes = materials.map((item) => planSizeOf(item, 280, 160));
+    const colWidth = Math.max(size.width, ...matSizes.map((item) => item.width));
+    const id = reserveId(step.id, "步骤卡");
+    const role = ROLES.includes(step.role) ? step.role : "card";
+    const stepNode = {
+      id,
+      x: cursorX,
+      y: 0,
+      width: size.width,
+      height: size.height,
+      text: planTextOf(step, "（未命名步骤）"),
+      role,
+      title: planTitleOf(step.title),
+    };
+    // 材料自下而上叠在对应步骤正上方，横向收在步骤所在列宽内，不挡主干连线。
+    let matBottom = -PLAN_MAT_GAP;
+    const matNodes = [];
+    materials.forEach((item, index) => {
+      const mSize = matSizes[index];
+      let matX = snap8(cursorX + (colWidth - mSize.width) / 2);
+      if (matX < cursorX) matX = cursorX;
+      if (matX + mSize.width > cursorX + colWidth) matX = snap8(cursorX + colWidth - mSize.width);
+      const matNode = {
+        id: reserveId(item.id, "材料卡"),
+        x: matX,
+        y: snap8(matBottom - mSize.height),
+        width: mSize.width,
+        height: mSize.height,
+        text: planTextOf(item, "（未命名材料）"),
+        role: ROLES.includes(item.role) ? item.role : "card",
+        title: planTitleOf(item.title),
+      };
+      matBottom = matNode.y;
+      matNodes.push(matNode);
+    });
+    localNodes.push(...matNodes);
+    stepRects.push({ node: stepNode, colX: cursorX, colWidth });
+    cursorX += colWidth + gap;
+  }
+
+  // 所有步骤共用同一条 y 基线：先按最高材料栈把 y 整体抬到 0 以上，再居中摆放问题卡。
+  let minTop = 0;
+  for (const item of localNodes) minTop = Math.min(minTop, item.y);
+  for (const item of localNodes) item.y = snap8(item.y - minTop);
+  const baselineY = snap8(-minTop);
+  for (const rect of stepRects) rect.node.y = baselineY;
+  localNodes.push(...stepRects.map((rect) => rect.node));
+
+  if (problemNode) {
+    const maxStepHeight = Math.max(0, ...stepRects.map((rect) => rect.node.height));
+    problemNode.y = snap8(baselineY + (maxStepHeight - problemNode.height) / 2);
+    localNodes.push(problemNode);
+  }
+
+  // 连线：问题卡 → 第一步 → 第二步 ……；全部 right → left 的直角折线。
+  const spineIds = [];
+  if (problemNode) spineIds.push(problemNode.id);
+  for (const rect of stepRects) spineIds.push(rect.node.id);
+  for (let i = 0; i + 1 < spineIds.length; i += 1) {
+    edges.push({
+      id: newId(),
+      fromNode: spineIds[i],
+      toNode: spineIds[i + 1],
+      fromSide: "right",
+      toSide: "left",
+      toEnd: "arrow",
+    });
+  }
+
+  const offset = placePlanOffset(localNodes, existing, opts);
+  const finalized = finalizePlanNodes(localNodes, offset);
+  const finalEdges = edges.map((edge) => createEdge(edge)).filter(Boolean);
+  const edgesMeta = {};
+  for (const edge of finalEdges) edgesMeta[edge.id] = { route: "ortho" };
+  let maxBottom = -Infinity;
+  for (const node of finalized.nodes) maxBottom = Math.max(maxBottom, node.y + node.height);
+  const understandingZoneY = snap8((Number.isFinite(maxBottom) ? maxBottom : 0) + PLAN_UNDERSTANDING_GAP);
+  return {
+    nodes: finalized.nodes,
+    edges: finalEdges,
+    nodesMeta: finalized.nodesMeta,
+    edgesMeta,
+    understandingZoneY,
+  };
+}
+
+/**
+ * 思维导图布局：从根节点向右侧逐层展开，自底向上算每棵子树高度，兄弟分支垂直均衡排开。
+ * 所有层级的节点坐标落在 8px 栅格且互不重叠。
+ */
+export function planMindmapLayout(canvasObj, spec = {}) {
+  const existing = canvasObj && Array.isArray(canvasObj.nodes) ? canvasObj.nodes : [];
+  const opts = spec && typeof spec === "object" ? spec : {};
+  const rootSpec = opts.root && typeof opts.root === "object" ? opts.root : null;
+  if (!rootSpec) throw new Error("layoutMindmap 缺少 root");
+  const branches = Array.isArray(opts.branches) ? opts.branches.filter((item) => item && typeof item === "object") : [];
+  const usedIds = new Set(existing.map((node) => node.id));
+
+  const build = (item, depth) => {
+    const isRoot = depth === 0;
+    const size = planSizeOf(item, isRoot ? 320 : 280, isRoot ? 160 : 120);
+    let id = item && item.id != null ? String(item.id).trim() : "";
+    if (id && usedIds.has(id)) throw new Error(`layoutMindmap 节点 id 重复：${id}`);
+    if (!id) id = newId();
+    usedIds.add(id);
+    const children = Array.isArray(item && item.children)
+      ? item.children.filter((child) => child && typeof child === "object").map((child) => build(child, depth + 1))
+      : [];
+    const sumH = children.length
+      ? children.reduce((sum, child) => sum + child.subtreeH, 0) + MIND_V_GAP * (children.length - 1)
+      : 0;
+    return {
+      id,
+      depth,
+      width: size.width,
+      height: size.height,
+      text: planTextOf(item, depth === 0 ? "中心主题" : "（未命名分支）"),
+      role: ROLES.includes(item && item.role) ? item.role : "card",
+      title: planTitleOf(item && item.title),
+      children,
+      subtreeH: Math.max(size.height, sumH),
+    };
+  };
+
+  const rootTree = build({ ...rootSpec, children: [] }, 0);
+  rootTree.children = branches.map((branch) => build(branch, 1));
+  const childrenH = rootTree.children.length
+    ? rootTree.children.reduce((sum, child) => sum + child.subtreeH, 0) + MIND_V_GAP * (rootTree.children.length - 1)
+    : 0;
+  rootTree.subtreeH = Math.max(rootTree.height, childrenH);
+
+  const colWidths = [];
+  const collectWidths = (node) => {
+    colWidths[node.depth] = Math.max(colWidths[node.depth] || 0, node.width);
+    for (const child of node.children) collectWidths(child);
+  };
+  collectWidths(rootTree);
+  const colX = [];
+  let cursorX = 0;
+  for (let depth = 0; depth < colWidths.length; depth += 1) {
+    colX[depth] = cursorX;
+    cursorX += (colWidths[depth] || 0) + MIND_H_GAP;
+  }
+
+  const localNodes = [];
+  const edges = [];
+  const place = (node, top) => {
+    const childBlockH = node.children.length
+      ? node.children.reduce((sum, child) => sum + child.subtreeH, 0) + MIND_V_GAP * (node.children.length - 1)
+      : 0;
+    localNodes.push({
+      id: node.id,
+      x: snap8(colX[node.depth]),
+      y: snap8(top + (node.subtreeH - node.height) / 2),
+      width: node.width,
+      height: node.height,
+      text: node.text,
+      role: node.role,
+      title: node.title,
+    });
+    if (!node.children.length) return;
+    let cursor = top + (node.subtreeH - childBlockH) / 2;
+    for (const child of node.children) {
+      place(child, cursor);
+      edges.push({
+        id: newId(),
+        fromNode: node.id,
+        toNode: child.id,
+        fromSide: "right",
+        toSide: "left",
+        toEnd: "arrow",
+      });
+      cursor += child.subtreeH + MIND_V_GAP;
+    }
+  };
+  place(rootTree, 0);
+
+  const offset = placePlanOffset(localNodes, existing, opts);
+  const finalized = finalizePlanNodes(localNodes, offset);
+  const finalEdges = edges.map((edge) => createEdge(edge)).filter(Boolean);
+  const edgesMeta = {};
+  for (const edge of finalEdges) edgesMeta[edge.id] = { route: "curve" };
+  let maxBottom = -Infinity;
+  for (const node of finalized.nodes) maxBottom = Math.max(maxBottom, node.y + node.height);
+  const understandingZoneY = snap8((Number.isFinite(maxBottom) ? maxBottom : 0) + PLAN_UNDERSTANDING_GAP);
+  return {
+    nodes: finalized.nodes,
+    edges: finalEdges,
+    nodesMeta: finalized.nodesMeta,
+    edgesMeta,
+    understandingZoneY,
+  };
 }

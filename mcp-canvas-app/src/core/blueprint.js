@@ -36,6 +36,13 @@ const TAG_SET = new Set(BLUEPRINT_TAGS.map((tag) => tag.toLowerCase()));
 const ATTR_SET = new Set(BLUEPRINT_ATTRS.map((name) => name.toLowerCase()));
 const LINK_ATTRS = new Set(["href", "xlink:href"]);
 
+/** 写死的白色系填充：暗夜模式下会变成刺眼白块，需要收成纸色变量。 */
+const WHITE_FILL_RE = /^(?:#(?:fff|ffffff)|white|rgba?\(\s*255\s*,\s*255\s*,\s*255(?:\s*,\s*1(?:\.0+)?)?\s*\))$/i;
+
+function isWhiteFill(value) {
+  return WHITE_FILL_RE.test(String(value || "").trim());
+}
+
 const TAG_RE = /<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9:_-]*)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)\s*>/g;
 const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
@@ -71,8 +78,56 @@ function unsafeAttrValue(value) {
   return false;
 }
 
+function normalizeColor(value) {
+  return String(value || "").replace(/\s+/g, "").toLowerCase();
+}
+
+function attrMapOf(raw) {
+  const map = {};
+  const re = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = re.exec(String(raw || "")))) {
+    const key = m[1].toLowerCase();
+    if (key in map) continue;
+    map[key] = m[2] ?? m[3] ?? m[4] ?? "";
+  }
+  return map;
+}
+
+function parseViewBox(source) {
+  const hit = String(source || "").match(/<svg[^>]*\bviewBox\s*=\s*["']([^"']+)["']/i);
+  if (!hit) return null;
+  const nums = hit[1].trim().split(/[\s,]+/).map(Number);
+  if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n)) || !nums[2] || !nums[3]) return null;
+  return nums;
+}
+
+/** 铺满背景的白色矩形：按 viewBox 面积与起点判断，避免把图例里的白色小标签一并抹掉。 */
+function isWhiteBackdropRect(rawAttrs, viewBox) {
+  const map = attrMapOf(rawAttrs);
+  if (!isWhiteFill(map.fill)) return false;
+  const wRaw = String(map.width || "");
+  const hRaw = String(map.height || "");
+  if (!wRaw || !hRaw) return false;
+  if (!viewBox) {
+    return /%\s*$/.test(wRaw) || /%\s*$/.test(hRaw)
+      || Number.parseFloat(wRaw) >= 200 || Number.parseFloat(hRaw) >= 200;
+  }
+  const [vx, vy, vw, vh] = viewBox;
+  const num = (raw, basis) => {
+    if (/%\s*$/.test(raw)) return (Number.parseFloat(raw) / 100) * basis;
+    return Number.parseFloat(raw);
+  };
+  const x = Number.parseFloat(String(map.x || "0")) || 0;
+  const y = Number.parseFloat(String(map.y || "0")) || 0;
+  const w = num(wRaw, vw);
+  const h = num(hRaw, vh);
+  if (![x, y, w, h].every(Number.isFinite)) return false;
+  return w >= vw * 0.85 && h >= vh * 0.85 && x <= vx + vw * 0.1 && y <= vy + vh * 0.1;
+}
+
 /** 只保留白名单属性；带值的一律重新套双引号并转义，避免引号截断。 */
-function safeAttrs(raw) {
+function safeAttrs(raw, bgWhiteRect = false) {
   const out = [];
   const seen = new Set();
   let match;
@@ -82,13 +137,36 @@ function safeAttrs(raw) {
     const lower = name.toLowerCase();
     if (!ATTR_SET.has(lower) || lower.startsWith("on")) continue;
     if (seen.has(lower)) continue;
-    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    let value = match[2] ?? match[3] ?? match[4] ?? "";
     if (unsafeAttrValue(value)) continue;
     if (LINK_ATTRS.has(lower) && !/^\s*#/.test(value)) continue;
     seen.add(lower);
+    // 暗夜治理：铺满背景的白矩形不再写死白色，交给语义纸色变量随昼夜自适应。
+    if (bgWhiteRect && lower === "fill" && isWhiteFill(value)) value = "var(--paper)";
+    if (bgWhiteRect && lower === "fill-opacity") continue;
     out.push(` ${name}="${escapeAttr(value)}"`);
   }
   return out.join("");
+}
+
+/** 给远景标题盖板用的可读标题：侧车标题优先，其次 svg 的 <title> 或第一段 <text>。 */
+export function blueprintTitleOf(markup, ownTitle) {
+  const own = String(ownTitle || "").replace(/\s+/g, " ").trim();
+  if (own) return Array.from(own).slice(0, 26).join("");
+  const svg = extractBlueprintSvg(markup) || String(markup || "");
+  const titleTag = svg.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const texts = [...svg.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/gi)]
+    .map((m) => m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const raw = String((titleTag && titleTag[1]) || texts[0] || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!raw) return "原理蓝图";
+  const chars = Array.from(raw);
+  return chars.length > 26 ? `${chars.slice(0, 26).join("")}…` : raw;
 }
 
 /**
@@ -109,6 +187,7 @@ export function sanitizeBlueprintSvg(markup) {
   let dropName = "";
   let dropDepth = 0;
   let seenSvg = false;
+  const viewBox = parseViewBox(source);
   const stack = [];
   let match;
   TAG_RE.lastIndex = 0;
@@ -151,7 +230,8 @@ export function sanitizeBlueprintSvg(markup) {
     }
 
     if (lower === "svg" && seenSvg) continue;
-    out += `<${name}${safeAttrs(match[3])}${selfClosing ? "/>" : ">"}`;
+    const bgWhiteRect = lower === "rect" && isWhiteBackdropRect(match[3], viewBox);
+    out += `<${name}${safeAttrs(match[3], bgWhiteRect)}${selfClosing ? "/>" : ">"}`;
     if (lower === "svg") seenSvg = true;
     if (!selfClosing) stack.push(lower);
   }

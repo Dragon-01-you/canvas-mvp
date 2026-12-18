@@ -248,6 +248,7 @@ export function LibraryPage({
 
     const next = {
       whatSolved: card.whatSolved || "",
+      understanding: card.understanding || "",
       howTo: card.howTo || "",
       boundary: card.boundary || "",
       [field]: value,
@@ -266,6 +267,7 @@ export function LibraryPage({
           canvasPath: card.canvasPath || card.pairedCanvasPath || "",
           title: card.title,
           whatSolved: next.whatSolved,
+          understanding: next.understanding,
           howTo: next.howTo,
           boundary: next.boundary,
         });
@@ -291,6 +293,7 @@ export function LibraryPage({
         cardPath: card.path,
         title: card.title,
         whatSolved: next.whatSolved,
+        understanding: next.understanding,
         howTo: next.howTo,
         boundary: next.boundary,
       });

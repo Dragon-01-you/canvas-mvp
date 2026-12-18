@@ -5,6 +5,7 @@ import { readProfile, writeProfile } from "./home-profile.js";
 import { XhMark, ChannelRow, DefaultGreetInk } from "./HomeMarks.jsx";
 import { FolderCard, NewTopicSlot, SkillSlab } from "./FolderCards.jsx";
 import { SignatureModal } from "./SignatureModal.jsx";
+import { SailingToc } from "./guide/SailingToc.tsx";
 
 /** 每页固定 6 个槽位：3 列 × 2 行，超过就翻页，绝不长纵向滚动条。 */
 const PER_PAGE = 6;
@@ -75,6 +76,16 @@ export function HomePage({
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
+
+  // 导览浮层打开时，Esc 从任意焦点位置都能顺滑退回玄关（引擎内也有一份同样的按键处理）。
+  useEffect(() => {
+    if (!showGuide) return undefined;
+    const onGuideKey = (event) => {
+      if (event.key === "Escape") setShowGuide(false);
+    };
+    window.addEventListener("keydown", onGuideKey);
+    return () => window.removeEventListener("keydown", onGuideKey);
+  }, [showGuide]);
 
   // ⌘K / Ctrl+K 聚焦检索：老的画布快捷键不受影响，这里只管检索框。
   useEffect(() => {
@@ -409,17 +420,8 @@ export function HomePage({
       </div>
 
       {showGuide ? (
-        <div className="guide-card" role="dialog" aria-label={copy.guideTitle}>
-          <div className="panel-head">
-            <span>{copy.guideTitle}</span>
-            <button type="button" className="icon-btn" title={copy.close} onClick={() => setShowGuide(false)}>×</button>
-          </div>
-          <ol className="guide-list">
-            {copy.guideLines.map((line) => <li key={line}>{line}</li>)}
-          </ol>
-          <div className="modal-acts">
-            <button type="button" className="text-btn" onClick={() => setShowGuide(false)}>{copy.close}</button>
-          </div>
+        <div className="guide-overlay" role="dialog" aria-modal="true" aria-label={copy.guideTitle}>
+          <SailingToc mode="guide" options={{ height: "100%" }} onClose={() => setShowGuide(false)} />
         </div>
       ) : null}
 

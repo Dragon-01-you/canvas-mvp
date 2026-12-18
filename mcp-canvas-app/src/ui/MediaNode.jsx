@@ -1,5 +1,4 @@
-﻿import { memo, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+﻿import { memo, useEffect, useState } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { SIDES } from "./canvas-model.js";
 import { useCanvasApi } from "./api.js";
@@ -11,6 +10,10 @@ const VIDEO_RE = /\.(mp4|webm|mov)$/i;
 const PDF_RE = /\.pdf$/i;
 const TEXT_RE = /\.(md|markdown|txt|sql|json|csv|py|js|mjs|jsx|ts|tsx|html|css|log|ya?ml)$/i;
 
+/** 离线或静态预览读不到本地文件时，卡片上给的明确原因与出路。 */
+const OFFLINE_NOTE = "离线／静态预览模式无法直接读取本地工作区文件：请通过 npm run standalone 启动独立模式，或从宿主侧栏打开。";
+const MISSING_NOTE = "读不到这个文件：请确认它还在工作区里，双击在右侧栏查看，或点「系统打开原文件」。";
+
 function sizeLabel(bytes) {
   const n = Number(bytes) || 0;
   if (!n) return "";
@@ -20,141 +23,91 @@ function sizeLabel(bytes) {
 
 function extOf(file) {
   const hit = String(file || "").match(/\.([A-Za-z0-9]+)$/);
-  return hit ? hit[1].toUpperCase() : "TXT";
+  return hit ? hit[1].toUpperCase() : "";
 }
 
 /**
- * 媒体 / 文件节点：
- * 无白壳截图与短视频直接吃 dataUri；PDF 走极简纸面卡，点「纸面预览」才按需取数据；
- * 代码 / 数据 / 日志显示干净文件摘要，正文读不全就交给系统默认程序。
+ * 媒体 / 文件节点：卡面只保留文件名、徽章、简短摘录与原因说明，不放密集小按钮。
+ * 图片与短视频成功读到 dataUri 时直接渲染；PDF 不预取，双击统一在右侧读写栏里按需读取；
+ * 文本 / 数据 / 日志只取前一小段做摘录，全文交给右侧栏分段只读；读不到时也保持完整卡片结构。
  */
 export const MediaNode = memo(function MediaNode({ id, data }) {
   const api = useCanvasApi();
   const [src, setSrc] = useState("");
   const [note, setNote] = useState("");
   const [excerpt, setExcerpt] = useState("");
-  const [preview, setPreview] = useState(false);
-  const [previewNote, setPreviewNote] = useState("");
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const file = String(data.file || "");
   const isPdf = PDF_RE.test(file);
   const isImage = IMAGE_RE.test(file);
   const isVideo = VIDEO_RE.test(file);
+  const isSvg = /\.svg$/i.test(file);
   const isText = !isPdf && !isImage && !isVideo && TEXT_RE.test(file);
   // 既不是图 / 视频，也不是纸面能读的文本：只给文件摘要，绝不让它卡在「正在取图」。
   const isOtherFile = !isPdf && !isImage && !isVideo && !isText;
   const caption = file.split("/").pop() || "未命名素材";
+  const offline = Boolean(api.assetOffline);
+  const badge = isImage
+    ? "IMG"
+    : isVideo
+      ? "VID"
+      : isPdf
+        ? "PDF"
+        : (isText ? (extOf(file) || "TXT") : "FILE");
 
   useEffect(() => {
     let alive = true;
     setSrc("");
     setNote("");
     setExcerpt("");
+    setLoading(false);
     if (!file) {
-      setNote("节点还没有文件");
+      setNote("这个节点还没有绑定文件：删掉重拖一张，或让宿主补上文件路径。");
       return () => { alive = false; };
     }
-    // PDF 不预取：一屏十几份大文件同时转 base64 会拖住整块画布。
+    if (offline) {
+      setNote(OFFLINE_NOTE);
+      return () => { alive = false; };
+    }
+    // PDF 不预取：一屏十几份大文件同时转 base64 会拖住整块画布；双击后在右侧栏按需读取。
     if (isPdf) return () => { alive = false; };
     if (isOtherFile) {
-      setNote("这类文件不在纸面内嵌范围：用系统打开");
+      setNote("这类文件不在右侧栏内嵌范围：双击后用「系统打开原文件」交给本机默认程序。");
       return () => { alive = false; };
     }
+    setLoading(true);
+    const options = isText ? { offset: 0, maxChars: 1600 } : undefined;
     api
-      .readAsset(file)
+      .readAsset(file, options)
       .then((res) => {
         if (!alive) return;
+        setLoading(false);
         if (isText) {
           if (res && res.kind === "text") {
             setExcerpt(String(res.text || "").split("\n").slice(0, 8).join("\n"));
           } else {
-            setNote("正文读不到：可用系统打开");
+            setNote(res && res.note ? res.note : MISSING_NOTE);
           }
           return;
         }
         if (res && res.dataUri) setSrc(res.dataUri);
-        else setNote("独立预览：读不到工作区文件");
+        else if (res && res.note) setNote(res.note);
+        else setNote(MISSING_NOTE);
       })
       .catch((err) => {
         if (!alive) return;
-        setNote(`读取失败：${err && err.message ? err.message : err}`);
+        setLoading(false);
+        setNote(`读取失败：${err && err.message ? err.message : err}。可双击在右侧栏重试，或点「系统打开原文件」。`);
       });
     return () => { alive = false; };
-  }, [file, isPdf, isText, isOtherFile, api]);
+  }, [file, isPdf, isText, isOtherFile, isVideo, offline, api]);
 
-  // 纸面窗开着时 Esc 直接收起：捕获阶段拦下，不让画布快捷键抢。
-  useEffect(() => {
-    if (!preview) return undefined;
-    const onKey = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      closePreview();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preview]);
+  const openDrawer = (event) => {
+    if (event) event.stopPropagation();
+    api.openSheet(id);
+  };
 
-  /** PDF 走内存 Blob URL：base64 只在本次预览里活，收起时立刻释放，不把大串数据挂在 DOM 上。 */
-  function dataUriToBlobUrl(dataUri) {
-    const raw = String(dataUri || "");
-    const comma = raw.indexOf(",");
-    if (comma < 0) return "";
-    const head = raw.slice(0, comma);
-    const body = raw.slice(comma + 1);
-    const isBase64 = /;base64/i.test(head);
-    const binary = isBase64 ? atob(body) : decodeURIComponent(body);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-  }
-
-  const blobRef = useRef("");
-  useEffect(() => () => {
-    if (blobRef.current) URL.revokeObjectURL(blobRef.current);
-    blobRef.current = "";
-  }, []);
-
-  function releaseSrc() {
-    const current = blobRef.current;
-    blobRef.current = "";
-    if (current) URL.revokeObjectURL(current);
-    setSrc("");
-  }
-
-  async function openPreview() {
-    setPreview(true);
-    setPreviewNote("");
-    if (src) return;
-    setPreviewLoading(true);
-    try {
-      const res = await api.readAsset(file);
-      if (res && res.dataUri) {
-        const url = dataUriToBlobUrl(res.dataUri);
-        blobRef.current = url;
-        setSrc(url);
-      } else if (res && res.note) setPreviewNote(res.note);
-      else setPreviewNote("当前环境不内嵌 PDF：点右上方「用系统默认阅读器打开」。");
-    } catch (err) {
-      setPreviewNote(`读取失败：${err && err.message ? err.message : err}`);
-    } finally {
-      setPreviewLoading(false);
-    }
-  }
-
-  function closePreview() {
-    setPreview(false);
-    releaseSrc();
-  }
-
-  // 组件卸载时把还没释放的 Blob URL 收掉，防泄漏。
-  useEffect(() => () => {
-    setSrc((current) => {
-      if (current && current.startsWith("blob:")) URL.revokeObjectURL(current);
-      return "";
-    });
-  }, []);
   const handles = (
     <>
       {SIDES.map((side) => (
@@ -166,44 +119,9 @@ export const MediaNode = memo(function MediaNode({ id, data }) {
     </>
   );
 
-  const pdfModal = preview && typeof document !== "undefined" ? createPortal((
-    <div className="pdf-scrim" role="presentation" onClick={closePreview}>
-      <div
-        className="pdf-modal"
-        role="dialog"
-        aria-label={`${caption} 纸面预览`}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="pdf-modal-head">
-          <span className="pdf-badge">PDF</span>
-          <span className="pdf-modal-name" title={file}>{caption}</span>
-          <button type="button" className="text-btn" onClick={() => api.openVaultFile(file)}>用系统默认阅读器打开</button>
-          <button type="button" className="icon-btn" title="关闭（Esc）" aria-label="关闭纸面预览" onClick={closePreview}>
-            ×
-          </button>
-        </div>
-        <div className="pdf-modal-body">
-          {src ? (
-            <object className="pdf-object" data={src} type="application/pdf" aria-label={caption}>
-              <p className="pdf-fallback">当前环境不内嵌 PDF：点右上方「用系统默认阅读器打开」。</p>
-            </object>
-          ) : (
-            <p className="pdf-fallback">
-              {previewLoading ? "正在取 PDF 数据……" : (previewNote || "当前环境不内嵌 PDF：点右上方「用系统默认阅读器打开」。")}
-            </p>
-          )}
-        </div>
-        <div className="pdf-modal-foot">
-          <span className="pdf-modal-note">纸面窗只作速看；翻页与批注请用系统阅读器。</span>
-          <button type="button" className="text-btn primary" onClick={closePreview}>关闭</button>
-        </div>
-      </div>
-    </div>
-  ), document.body) : null;
-
   if (isPdf) {
     return (
-      <div className="media-node pdf-node">
+      <div className="media-node pdf-node" onDoubleClick={openDrawer} title="双击在右侧栏预览 PDF">
         {handles}
         <div className="pdf-card">
           <div className="pdf-card-head">
@@ -212,45 +130,47 @@ export const MediaNode = memo(function MediaNode({ id, data }) {
           </div>
           <div className="pdf-card-name" title={file}>{caption}</div>
           <div className="pdf-card-path" title={file}>{file}</div>
-          <div className="pdf-card-acts">
-            <button type="button" className="text-btn" title="在画布里速看前几页" onClick={openPreview}>纸面预览</button>
-            <button
-              type="button"
-              className="text-btn"
-              title="放到居中纸面里读；Esc 或点纸面外合上"
-              onClick={() => api.openSheet(id)}
-            >
-              展开纸面
-            </button>
-            <button type="button" className="text-btn" title="交给本机默认阅读器" onClick={() => api.openVaultFile(file)}>系统打开</button>
+          <p className="pdf-card-note">
+            {offline ? OFFLINE_NOTE : "双击在右侧栏预览 PDF；翻页与批注交给系统阅读器。"}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // 图片 / 短视频还没读到数据时：照样给徽章、文件名与原因，不渲染空框。
+  if ((isImage || isVideo) && !src) {
+    return (
+      <div className="media-node file-node" onDoubleClick={openDrawer} title="双击在右侧栏查看">
+        {handles}
+        <div className="file-card">
+          <div className="file-card-head">
+            <span className="file-badge">{badge}</span>
+            <span className="file-card-name" title={file}>{caption}</span>
+            {sizeLabel(data.bytes) ? <span className="file-card-size">{sizeLabel(data.bytes)}</span> : null}
+          </div>
+          <div className="file-card-note">{note || (loading ? "正在读取素材……" : MISSING_NOTE)}</div>
+          <div className="file-card-foot">
+            <span className="file-card-path" title={file}>{file}</span>
           </div>
         </div>
-        {pdfModal}
       </div>
     );
   }
 
   if (isText || isOtherFile) {
     return (
-      <div
-        className="media-node file-node"
-        onDoubleClick={(event) => {
-          event.stopPropagation();
-          api.openSheet(id);
-        }}
-      >
+      <div className="media-node file-node" onDoubleClick={openDrawer} title="双击在右侧栏通读或查看">
         {handles}
         <div className="file-card">
           <div className="file-card-head">
-            <span className="file-badge">{extOf(file)}</span>
+            <span className="file-badge">{badge}</span>
             <span className="file-card-name" title={file}>{caption}</span>
             {sizeLabel(data.bytes) ? <span className="file-card-size">{sizeLabel(data.bytes)}</span> : null}
           </div>
-          <pre className="file-card-body">{excerpt || note || "正在读文件……"}</pre>
+          <pre className="file-card-body">{excerpt || note || (loading ? "正在读文件……" : MISSING_NOTE)}</pre>
           <div className="file-card-foot">
             <span className="file-card-path" title={file}>{file}</span>
-            <button type="button" className="text-btn" title="放到居中纸面里通读全文" onClick={() => api.openSheet(id)}>展开纸面</button>
-            <button type="button" className="text-btn" title="交给本机默认程序" onClick={() => api.openVaultFile(file)}>系统打开</button>
           </div>
         </div>
       </div>
@@ -258,12 +178,31 @@ export const MediaNode = memo(function MediaNode({ id, data }) {
   }
 
   return (
-    <div className="media-node" data-empty={src ? "false" : "true"}>
+    <div
+      className="media-node"
+      data-empty={src ? "false" : "true"}
+      data-svg={isSvg ? "true" : undefined}
+      onDoubleClick={openDrawer}
+      title="双击在右侧栏查看"
+    >
       {handles}
       <div className="media-frame">
         {src && isVideo ? <video src={src} controls preload="metadata" /> : null}
-        {src && !isVideo ? <img src={src} alt={caption} draggable={false} /> : null}
-        {!src ? <div className="media-empty">{note || "正在取图……"}</div> : null}
+        {src && !isVideo && isSvg ? (
+          <div className="media-svg-mat">
+            <img src={src} alt={caption} draggable={false} />
+          </div>
+        ) : null}
+        {src && !isVideo && !isSvg ? <img src={src} alt={caption} draggable={false} /> : null}
+        {!src ? (
+          <div className="file-card media-fallback-card">
+            <div className="file-card-head">
+              <span className="file-badge">{badge}</span>
+              <span className="file-card-name" title={file}>{caption}</span>
+            </div>
+            <div className="file-card-note">{note || (loading ? "正在读取素材……" : MISSING_NOTE)}</div>
+          </div>
+        ) : null}
       </div>
       <div className="media-caption" title={file}>{caption}</div>
     </div>

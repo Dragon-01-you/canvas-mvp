@@ -5,27 +5,38 @@ import { useCanvasApi } from "./api.js";
 
 const POS = { top: Position.Top, right: Position.Right, bottom: Position.Bottom, left: Position.Left };
 
-/** 衬底最多三张：再多只是重复的边角，反而看不清是一叠。 */
+/** 衬底最多三张：再多只是重复的边角，反而看不清是一个文件夹。 */
 const BACKINGS = [1, 2, 3];
 
 /**
- * 牌堆收起态：主卡沿用首成员的宽高，底下三张错位微旋衬底说自己是一叠。
- * 右上角一枚朱红成员数角标，中央写叠标题与成员摘要。
- * 点击或双击整张叠：把人送进摊开模式（由 App 的浮纸面承载），本组件只管「看起来是一叠」。
+ * 文件夹收起态（画布统一文件夹外观）：
+ * 顶部一枚折耳标签 + 文件夹图标 + 成员数量角标；卡片主体列出内含卡片 / 图片 / 文件数量与前几条标题摘要。
+ * 点击或双击整张文件夹：进入浮纸面逐张查看；拖动卡片或外部文件悬停时呈橙色落点高光。
  */
 export const StackNode = memo(function StackNode({ id, data, selected }) {
   const api = useCanvasApi();
-  const title = String(data.stackTitle || "未命名牌堆");
+  const title = String(data.stackTitle || "未命名文件夹");
   const memberIds = Array.isArray(data.memberIds) ? data.memberIds : [];
   const memberTitles = Array.isArray(data.memberTitles) ? data.memberTitles.filter(Boolean) : [];
   const count = memberIds.length;
-  const summary = memberTitles.slice(0, 2).map((text) => `「${text}」`).join("、");
+  const kindSummary = String(data.kindSummary || "");
+  const previewTitles = memberTitles.slice(0, 3);
+  const dropOver = data.dropOver === true;
   const expand = () => {
     if (typeof api.expandStack === "function") api.expandStack(id);
   };
 
   return (
-    <div className="stack-shell" data-selected={selected ? "true" : undefined}>
+    <div
+      className="stack-shell"
+      data-selected={selected ? "true" : undefined}
+      data-drop-over={dropOver ? "true" : undefined}
+    >
+      <span className="stack-tab" aria-hidden="true">
+        <svg viewBox="0 0 18 14" width="15" height="12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+          <path d="M1.6 3.2a1.2 1.2 0 0 1 1.2-1.2h3.4l1.5 1.6h7.5a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2H2.8a1.2 1.2 0 0 1-1.2-1.2z" />
+        </svg>
+      </span>
       <div className="stack-backings" aria-hidden="true">
         {BACKINGS.map((layer) => (
           <span key={layer} className="stack-backing" data-layer={layer} />
@@ -36,7 +47,7 @@ export const StackNode = memo(function StackNode({ id, data, selected }) {
         className="stack-card"
         role="button"
         tabIndex={0}
-        title={`${title}：${count} 张卡。点一下摊开，Esc 或点「收拢」还原`}
+        title={`${title}：${count} 项内容。点一下打开文件夹，Esc 或点「收拢」还原`}
         onClick={(event) => {
           event.stopPropagation();
           expand();
@@ -59,18 +70,30 @@ export const StackNode = memo(function StackNode({ id, data, selected }) {
         ))}
 
         <div className="stack-head">
-          <span className="stack-kicker">一叠</span>
+          <span className="stack-kicker">
+            <svg viewBox="0 0 18 14" width="12" height="10" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" aria-hidden="true">
+              <path d="M1.6 3.2a1.2 1.2 0 0 1 1.2-1.2h3.4l1.5 1.6h7.5a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2H2.8a1.2 1.2 0 0 1-1.2-1.2z" />
+            </svg>
+            文件夹
+          </span>
           {data.locked ? <span className="stack-locked">已锁定</span> : null}
         </div>
         <div className="stack-title">{title}</div>
         <div className="stack-summary">
-          {summary ? `含 ${summary}` : "点开看看这一叠里有什么"}
-          {count > 2 ? ` 等 ${count} 张` : ""}
+          {kindSummary ? <span className="stack-kinds">{kindSummary}</span> : null}
+          {previewTitles.length ? (
+            <span className="stack-preview">
+              {previewTitles.map((text) => `「${text}」`).join("、")}
+              {count > previewTitles.length ? ` 等 ${count} 项` : ""}
+            </span>
+          ) : (
+            <span className="stack-preview">点开看看这个文件夹里有什么</span>
+          )}
         </div>
         <div className="stack-foot">
-          <span className="stack-hint">点一下摊开</span>
+          <span className="stack-hint">{dropOver ? "松手收进这个文件夹" : "点一下打开文件夹"}</span>
         </div>
-        <span className="stack-badge" aria-label={`${count} 张卡`}>{count}</span>
+        <span className="stack-badge" aria-label={`${count} 项内容`}>{count}</span>
       </div>
     </div>
   );

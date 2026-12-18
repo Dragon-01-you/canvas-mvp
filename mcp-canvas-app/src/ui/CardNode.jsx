@@ -75,62 +75,120 @@ export function ColorDots({ current, onPick }) {
 
 export const CardNode = memo(function CardNode({ id, data, selected }) {
   const api = useCanvasApi();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(data.text || "");
+  // 标题与正文分开写：标题走单行输入，正文走整段输入，两者互不覆盖。
+  const [editor, setEditor] = useState("");
+  const [titleDraft, setTitleDraft] = useState("");
+  const [bodyDraft, setBodyDraft] = useState("");
   const [colorOpen, setColorOpen] = useState(false);
   const composing = useRef(false);
+  const autoFocused = useRef(false);
+  const titleRef = useRef(null);
   const areaRef = useRef(null);
 
+  // 空白双击新建的卡：挂载后立刻聚焦标题输入框，可直接中文打字，视野不动。
   useEffect(() => {
-    if (!editing) setDraft(data.text || "");
-  }, [data.text, editing]);
+    if (autoFocused.current || data.autoFocus !== "title") return;
+    autoFocused.current = true;
+    setTitleDraft("");
+    setEditor("title");
+  }, [data.autoFocus]);
+
+  const ownTitle = String(data.title || "").replace(/\s+/g, " ").trim();
+  const rawText = String(data.text || "");
+  // 空白卡：既没有独立标题，正文也一个字没有 —— 第一下双击先去写标题。
+  const blank = !ownTitle && !rawText.trim();
 
   useEffect(() => {
-    if (!editing) return;
-    const area = areaRef.current;
-    if (!area) return;
-    area.focus();
-    area.setSelectionRange(area.value.length, area.value.length);
-  }, [editing]);
+    if (!editor) return;
+    const field = editor === "title" ? titleRef.current : areaRef.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [editor]);
 
   // 选中一撤，色点小条跟着收起：浮条只服务当前这张卡。
   useEffect(() => {
     if (!selected) setColorOpen(false);
   }, [selected]);
 
-  const startEdit = () => {
+  /** 老卡的首行原本被当标题念：正文编辑器里不再重复它，标题一个字不动。 */
+  const legacyBodyOf = (text) => {
+    const lines = String(text || "").split("\n");
+    const idx = lines.findIndex((line) => line.trim());
+    if (idx < 0) return "";
+    return lines.slice(idx + 1).join("\n").replace(/^\n+/, "");
+  };
+
+  const startTitleEdit = () => {
+    if (data.locked) {
+      api.notify("这张卡已锁定：选中后在卡外上方浮条或右键解锁，再改标题");
+      return;
+    }
+    setTitleDraft(ownTitle || titleOf(data.text, 0));
+    setEditor("title");
+  };
+
+  const startBodyEdit = () => {
     if (data.locked) {
       api.notify("这张卡已锁定：选中后在卡外上方浮条或右键解锁，再改字");
       return;
     }
-    // 长文不在巴掌大的卡里挤：双击直接进居中纸面，卡面留在原处当索引。
-    if (isLongFormText(data.text)) {
+    setBodyDraft(ownTitle ? rawText : legacyBodyOf(rawText));
+    setEditor("body");
+  };
+
+  const startEdit = () => {
+    // 空白卡先写标题；长文仍进居中纸面；其余原地写正文。
+    if (blank) {
+      startTitleEdit();
+      return;
+    }
+    if (isLongFormText(rawText)) {
       api.openSheet(id);
       return;
     }
-    setDraft(data.text || "");
-    setEditing(true);
+    startBodyEdit();
   };
 
-  const commit = () => {
-    if (!editing) return;
-    setEditing(false);
-    const next = draft.replace(/\s+$/, "");
-    if (next !== (data.text || "")) api.updateText(id, next);
+  const commitTitle = () => {
+    if (editor !== "title") return;
+    setEditor("");
+    const next = titleDraft.replace(/\s+/g, " ").trim();
+    if (next === ownTitle) return;
+    // 老卡标题本来就取正文首行：值没动就不必落盘，也不必动正文。
+    if (!ownTitle && next === titleOf(data.text, 0)) return;
+    api.updateTitle(id, next);
+  };
+
+  const commitBody = () => {
+    if (editor !== "body") return;
+    setEditor("");
+    const next = bodyDraft.replace(/\s+$/, "");
+    if (ownTitle) {
+      if (next !== rawText.replace(/\s+$/, "")) api.updateText(id, next);
+      return;
+    }
+    // 老卡：首行仍是标题，正文只换首行之后的段落。
+    const lines = rawText.split("\n");
+    const idx = lines.findIndex((line) => line.trim());
+    const head = idx < 0 ? [] : lines.slice(0, idx + 1);
+    const merged = [...head, next].join("\n").replace(/\s+$/, "");
+    if (merged !== rawText) api.updateText(id, merged);
   };
 
   const cancel = () => {
-    setDraft(data.text || "");
-    setEditing(false);
+    // 合成中被 Esc 打断时，合成标记可能收不到 end：一并复位，免得之后回车一直不提交。
+    composing.current = false;
+    setEditor("");
   };
 
-  const onKeyDown = (event) => {
+  const onKeyDown = (event, commit) => {
     if (event.key === "Escape") {
       event.preventDefault();
       cancel();
       return;
     }
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey || editor === "title")) {
       // 中文输入法合成中按回车只是选词，绝不提前提交。
       if (composing.current || event.nativeEvent.isComposing) return;
       event.preventDefault();
@@ -140,10 +198,10 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
 
   const role = data.role || "card";
   // 近景读整行标题，远景读 26 字兜底标题：两档都绝不落成空白方块。
-  const title = titleOf(data.text, 0) || "空白卡";
-  const farTitle = titleOf(data.text) || "空白卡";
-  const summary = firstSummaryLineOf(data.text);
-  const body = bodyLinesOf(data.text);
+  const title = ownTitle || titleOf(data.text, 0) || "空白卡";
+  const farTitle = ownTitle || titleOf(data.text) || "空白卡";
+  const summary = firstSummaryLineOf(data.text, !ownTitle);
+  const body = bodyLinesOf(data.text, !ownTitle);
   const frontier = data.frontierStatus === "frontier";
   const blocked = data.frontierStatus === "blocked";
   const flag = cardFlagOf(role, data.frontierStatus);
@@ -151,13 +209,12 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
   const depCount = Array.isArray(data.dependsOn) ? data.dependsOn.length : 0;
   const tint = tintKeyOf(data.color);
   const charCount = Array.from(String(data.text || "").replace(/\s+/g, "")).length;
-  const editingTitle = (draft.split("\n").find((line) => line.trim()) || "空白卡").replace(/^#+\s*/, "");
 
   return (
     <div className="card-shell">
       {/* 四角四边微手柄：只有单卡选中、非编辑、未锁定时才露出来，静息画面一根线都不多。 */}
       <NodeResizer
-        isVisible={Boolean(selected && !editing && data.singleSelected && !data.locked)}
+        isVisible={Boolean(selected && !editor && data.singleSelected && !data.locked)}
         minWidth={240}
         minHeight={120}
         maxWidth={760}
@@ -185,9 +242,44 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
         ))}
 
         <div className="card-head">
-          <div className="card-title">{editing ? editingTitle : title}</div>
+          {editor === "title" ? (
+            <input
+              ref={titleRef}
+              className="card-title-input nodrag nopan"
+              value={titleDraft}
+              maxLength={80}
+              spellCheck={false}
+              placeholder="写个标题"
+              aria-label="卡片标题"
+              onCompositionStart={() => { composing.current = true; }}
+              onCompositionEnd={() => { composing.current = false; }}
+              onChange={(event) => setTitleDraft(event.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(event) => onKeyDown(event, commitTitle)}
+              onDoubleClick={(event) => event.stopPropagation()}
+            />
+          ) : (
+            <div
+              className="card-title"
+              title="双击改标题"
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                startTitleEdit();
+              }}
+            >
+              {title}
+            </div>
+          )}
           <div className="card-title-far">{farTitle}</div>
           <span className="card-dot" data-role={role} aria-hidden="true" />
+          {role === "problem" ? (
+            <span
+              className="card-problem-badge"
+              title="问题卡是画布锚点：受保护，不可误进普通文件夹"
+            >
+              问题锚点
+            </span>
+          ) : null}
           {flag ? <span className="card-flag quiet">{flag}</span> : null}
           {data.locked ? (
             <span className="card-lock-mark" title="已锁定：AI 物理改不了这张卡" aria-hidden="true">
@@ -195,6 +287,12 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
             </span>
           ) : null}
         </div>
+
+        {role === "problem" ? (
+          <p className="card-problem-note" title="问题卡是画布锚点：受保护，不可误进普通文件夹">
+            锚点保护 · 不可误进普通文件夹
+          </p>
+        ) : null}
 
         {summary ? <p className="card-summary">{summary}</p> : null}
 
@@ -206,18 +304,18 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
           </p>
         ) : null}
 
-        {editing ? (
+        {editor === "body" ? (
           <textarea
             ref={areaRef}
             className="card-editor nodrag nopan nowheel"
-            value={draft}
+            value={bodyDraft}
             spellCheck={false}
             placeholder="写点什么。"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => setBodyDraft(event.target.value)}
             onCompositionStart={() => { composing.current = true; }}
             onCompositionEnd={() => { composing.current = false; }}
-            onBlur={commit}
-            onKeyDown={onKeyDown}
+            onBlur={commitBody}
+            onKeyDown={(event) => onKeyDown(event, commitBody)}
             onDoubleClick={(event) => event.stopPropagation()}
           />
         ) : (
@@ -226,18 +324,11 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
           </div>
         )}
 
+        {/* 卡面只留纯被动状态提示，不放小按钮：确认 / 拍板 / 否决统一走选中后的卡外浮条。 */}
         {data.stale ? (
-          <button
-            type="button"
-            className="stale-chip nodrag"
-            title="上游这张卡改过：看一眼再确认，角标才会消"
-            onClick={(event) => {
-              event.stopPropagation();
-              api.confirmStale(id);
-            }}
-          >
-            上游有新改动 · 点击确认
-          </button>
+          <span className="card-stale-note nodrag" title="上游这张卡改过：选中后在卡外浮条点「确认上游」">
+            上游有新改动
+          </span>
         ) : null}
 
         {frontier ? (
@@ -246,30 +337,7 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
               <span className="frontier-state">待拍板</span>
               {data.cost ? <span className="frontier-cost">代价：{data.cost}</span> : null}
             </div>
-            <div className="frontier-acts">
-              <button
-                type="button"
-                className="text-btn"
-                title="拍板后这张卡加锁，前置已满足的受阻卡自动升为待定"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  api.decideFrontier(id);
-                }}
-              >
-                拍板
-              </button>
-              <button
-                type="button"
-                className="text-btn"
-                title="先不按这条走：否决并半折收进左下抽屉，id 一个不删"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  api.rejectBranch(id);
-                }}
-              >
-                折起
-              </button>
-            </div>
+            <span className="frontier-tip">选中后在卡外浮条拍板 / 否决</span>
           </div>
         ) : null}
 
@@ -279,7 +347,7 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
       <ProposalOverlay proposal={data.proposal} text={data.text} />
 
       <NodeToolbar
-        isVisible={Boolean(selected && !editing && data.singleSelected)}
+        isVisible={Boolean(selected && !editor && data.singleSelected)}
         position={Position.Top}
         offset={12}
         className="card-toolbar nodrag nopan"
@@ -310,7 +378,7 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
         <button
           type="button"
           className="tool-btn"
-          title="放到居中的大纸面上读与改；Esc 或点纸面外合上，视野一分不动"
+          title="在右侧滑入读写栏里读与改；Esc 或点合上回到原位，视野一分不动"
           onClick={(event) => {
             event.stopPropagation();
             api.openSheet(id);
@@ -329,20 +397,45 @@ export const CardNode = memo(function CardNode({ id, data, selected }) {
         >
           上游问 AI
         </button>
-        <button
-          type="button"
-          className="tool-btn"
-          title={frontier
-            ? "拍板后这张卡加锁，前置已满足的受阻卡自动升为待定"
-            : "半折收进左下抽屉：只收不删，id 还在"}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (frontier) api.decideFrontier(id);
-            else api.foldNode(id);
-          }}
-        >
-          {frontier ? "拍板" : "折起"}
-        </button>
+        {data.stale ? (
+          <button
+            type="button"
+            className="tool-btn"
+            title="上游这张卡改过：看一眼再确认，角标才会消"
+            onClick={(event) => {
+              event.stopPropagation();
+              api.confirmStale(id);
+            }}
+          >
+            确认上游
+          </button>
+        ) : null}
+        {frontier ? (
+          <>
+            <button
+              type="button"
+              className="tool-btn"
+              title="拍板后这张卡加锁，前置已满足的受阻卡自动升为待定"
+              onClick={(event) => {
+                event.stopPropagation();
+                api.decideFrontier(id);
+              }}
+            >
+              拍板
+            </button>
+            <button
+              type="button"
+              className="tool-btn"
+              title="先不按这条走：标为已否决，卡留在原处，id 一个不删"
+              onClick={(event) => {
+                event.stopPropagation();
+                api.rejectBranch(id);
+              }}
+            >
+              否决
+            </button>
+          </>
+        ) : null}
         <button
           type="button"
           className="tool-btn danger"

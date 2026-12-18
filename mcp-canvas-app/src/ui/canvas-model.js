@@ -122,17 +122,17 @@ export function titleOf(text, maxChars = 26) {
   return chars.length > limit ? chars.slice(0, limit).join("") : clean;
 }
 
-/** 标题之外的剩余正文行。 */
-export function bodyLinesOf(text) {
+/** 标题之外的剩余正文行。skipFirst 传 false 表示整段都是正文（标题已单独存在侧车）。 */
+export function bodyLinesOf(text, skipFirst = true) {
   const lines = String(text || "").split("\n");
   const idx = lines.findIndex((line) => line.trim());
   if (idx < 0) return [];
-  return lines.slice(idx + 1).filter((line) => line.trim().length > 0);
+  return lines.slice(skipFirst ? idx + 1 : 0).filter((line) => line.trim().length > 0);
 }
 
 /** 中景用的那句核心摘要：标题之外的首行有效正文，没有就回退空串。 */
-export function firstSummaryLineOf(text) {
-  const first = bodyLinesOf(text).map((line) => line.trim()).find(Boolean);
+export function firstSummaryLineOf(text, skipFirst = true) {
+  const first = bodyLinesOf(text, skipFirst).map((line) => line.trim()).find(Boolean);
   return String(first || "")
     .replace(/^#+\s*/, "")
     .replace(/^[-*+]\s+/, "")
@@ -146,6 +146,17 @@ export function firstSummaryLineOf(text) {
 /** 卡面高度的上下界：下界留一行标题，上界一屏能读完，超过就交给卡内滚动。 */
 export const CARD_HEIGHT_MIN = 120;
 export const CARD_HEIGHT_MAX = 720;
+
+/**
+ * 节点标题：侧车里单独存的单行 title 优先，没有就沿用正文 / 标签 / 文件名的首行兜底。
+ * 老画布一张都不用改，新改的标题也只落在 .meta.json。
+ */
+export function nodeTitleOf(node, metaEntry) {
+  const own = String((metaEntry && metaEntry.title) || node?.data?.title || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return own || titleOf(node?.data?.text || node?.data?.label || node?.data?.file || "");
+}
 
 /** 卡片按内容自适应高度：只为编辑后的落盘尺寸兜底，不做实时重排。 */
 export function estimateHeight(text, width) {
@@ -210,7 +221,7 @@ export function toFlowNodes(canvas, meta) {
   // 前置卡标题表：受阻卡要当场说清「在等哪几张」，不在卡片里再翻一遍画布。
   const titleById = new Map();
   for (const node of canvas.nodes || []) {
-    titleById.set(node.id, titleOf(node.text || node.label || node.file || ""));
+    titleById.set(node.id, nodeTitleOf({ data: node }, nodesMeta[node.id]));
   }
 
   // 牌堆共识：收起态成员收进代表卡，代表自己不被收；摊开态反过来，代表退场、成员回到台面。
@@ -220,7 +231,7 @@ export function toFlowNodes(canvas, meta) {
     if (entry.role !== "stack") continue;
     stacks.push({
       id: node.id,
-      title: String(entry.stackTitle || titleOf(node.text || node.label || "") || "未命名牌堆"),
+      title: String(entry.stackTitle || titleOf(node.text || node.label || "") || "未命名文件夹"),
       collapsed: entry.collapsed !== false,
       memberIds: (Array.isArray(entry.memberIds) ? entry.memberIds : []).filter((id) => id !== node.id),
       fanLayout: entry.fanLayout === "list" ? "list" : "grid",
@@ -229,14 +240,13 @@ export function toFlowNodes(canvas, meta) {
 
   const mapped = (canvas.nodes || []).map((node) => {
     const entry = nodesMeta[node.id] || {};
-    const folded = entry.archiveTier === "half";
     const proposal = byId.get(node.id) || null;
     const common = {
       id: node.id,
       position: { x: node.x, y: node.y },
       style: { width: node.width, height: node.height },
       selected: false,
-      hidden: folded,
+      hidden: false,
     };
     const color = String(node.color || "");
     if (entry.role === "stack") {
@@ -247,7 +257,7 @@ export function toFlowNodes(canvas, meta) {
         draggable: true,
         selectable: true,
         data: {
-          stackTitle: stack ? stack.title : "未命名牌堆",
+          stackTitle: stack ? stack.title : "未命名文件夹",
           memberIds: stack ? stack.memberIds : [],
           memberTitles: (stack ? stack.memberIds : []).map((id) => titleById.get(id)).filter(Boolean),
           collapsed: stack ? stack.collapsed : true,
@@ -261,10 +271,11 @@ export function toFlowNodes(canvas, meta) {
       return {
         ...common,
         type: "frame",
-        draggable: false,
-        selectable: false,
+        // 分组是可拖动的容器：拖框时框内卡片整组跟着走，归属不写盘。
+        draggable: true,
+        selectable: true,
         zIndex: 0,
-        data: { label: String(node.label || "分组"), folded, color },
+        data: { label: String(node.label || "分组"), color },
       };
     }
     if (node.type === "file") {
@@ -287,6 +298,7 @@ export function toFlowNodes(canvas, meta) {
         type: "blueprint",
         data: {
           text: String(node.text || ""),
+          title: String(entry.title || ""),
           role: roleOf(entry),
           locked: entry.locked === true,
           proposal,
@@ -299,6 +311,7 @@ export function toFlowNodes(canvas, meta) {
       type: "card",
       data: {
         text: String(node.text || ""),
+        title: String(entry.title || ""),
         role: roleOf(entry),
         locked: entry.locked === true,
         heightLocked: entry.heightLocked === true,
@@ -551,7 +564,7 @@ export function toCanvas(nodes, edges) {
       official.push({ ...base, type: "text", text: String(node.data?.text || "") });
     } else if (node.type === "stack") {
       // 叠代表卡在盘上只是一枚书签：正文写叠标题，成员表与姿态全在 .meta.json。
-      official.push({ ...base, type: "text", text: String(node.data?.stackTitle || "未命名牌堆") });
+      official.push({ ...base, type: "text", text: String(node.data?.stackTitle || "未命名文件夹") });
     } else {
       official.push({ ...base, type: "text", text: String(node.data?.text || "") });
     }

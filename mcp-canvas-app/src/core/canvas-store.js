@@ -21,7 +21,7 @@ export const SIDES = Object.freeze(["top", "right", "bottom", "left"]);
 export const ENDS = Object.freeze(["none", "arrow"]);
 export const ROLES = Object.freeze([
   "card", "frameless-title", "frameless-media",
-  "anchor", "decision", "fact", "evidence", "spine", "draft", "stack",
+  "anchor", "decision", "fact", "evidence", "spine", "draft", "stack", "problem",
 ]);
 export const ROUTES = Object.freeze(["ortho", "curve"]);
 
@@ -151,19 +151,24 @@ export function createEmptyMeta() {
   };
 }
 
-function normalizeAnnotation(raw) {
+/** 手绘笔画归一：保留 tool（pen / highlighter）与归属的 stackId（仅非空字符串时）。 */
+export function normalizeAnnotation(raw) {
   if (!raw || typeof raw !== "object") return null;
   const points = (Array.isArray(raw.points) ? raw.points : [])
     .filter((p) => Array.isArray(p) && p.length >= 2)
     .map((p) => [num(p[0], 0), num(p[1], 0)]);
   if (points.length < 2) return null;
-  return {
+  const out = {
     id: str(raw.id) || newId(),
-    color: str(raw.color) || "#E8540F",
+    color: str(raw.color) || "#BC5215",
     width: Math.min(24, Math.max(1, num(raw.width, 2))),
     opacity: Math.min(1, Math.max(0.05, num(raw.opacity, 1))),
+    tool: raw.tool === "highlighter" ? "highlighter" : "pen",
     points,
   };
+  const stackId = str(raw.stackId).trim();
+  if (stackId) out.stackId = stackId;
+  return out;
 }
 
 function normalizeOrigin(raw) {
@@ -191,6 +196,11 @@ function normalizeOriginPos(raw) {
 /** 牌堆标题：单行、去首尾空白、最长 40 字，空值回退空串。 */
 export function stackTitleOf(raw) {
   return String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+/** 卡片标题：单行、去首尾空白、最长 80 字，空值回退空串。 */
+export function cardTitleOf(raw) {
+  return String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
 /**
@@ -227,7 +237,7 @@ function normalizeProposal(raw, nodeIds, usedIds) {
   let id = str(raw.id) || newId();
   while (usedIds.has(id)) id = newId();
   usedIds.add(id);
-  return {
+  const out = {
     id,
     targetNodeId,
     kind: str(raw.kind) || "rewrite",
@@ -237,6 +247,16 @@ function normalizeProposal(raw, nodeIds, usedIds) {
     createdAt: str(raw.createdAt) || new Date().toISOString(),
     origin: normalizeOrigin(raw.origin) || { kind: "ai", ref: "" },
   };
+  // 移动类提案保留目标坐标：人点「印入」时才按坐标移动，拒绝时坐标不动。
+  if (raw.toX != null && raw.toY != null && Number.isFinite(Number(raw.toX)) && Number.isFinite(Number(raw.toY))) {
+    out.toX = Number(raw.toX);
+    out.toY = Number(raw.toY);
+  }
+  if (raw.fromX != null && raw.fromY != null && Number.isFinite(Number(raw.fromX)) && Number.isFinite(Number(raw.fromY))) {
+    out.fromX = Number(raw.fromX);
+    out.fromY = Number(raw.fromY);
+  }
+  return out;
 }
 
 /**
@@ -267,6 +287,11 @@ function nodeMetaEntry(node, raw, idSet) {
   if (node.type !== "group" || ROLES.includes(raw.role)) {
     entry.role = ROLES.includes(raw.role) ? raw.role : "card";
   }
+  // 标题独立于正文：.canvas 仍是一段纯正文，单行标题只在侧车里记一笔。
+  const title = cardTitleOf(raw.title);
+  if (title) entry.title = title;
+  // 人类编辑标记只认 true；false 或缺省都不落盘，避免被外部伪造洗白。
+  if (raw.humanEdited === true) entry.humanEdited = true;
   if (raw.isFocus === true) entry.isFocus = true;
   if (FRONTIER_STATUSES.includes(raw.frontierStatus)) entry.frontierStatus = raw.frontierStatus;
   if (str(raw.frontierId)) entry.frontierId = str(raw.frontierId);
@@ -299,6 +324,8 @@ function nodeMetaEntry(node, raw, idSet) {
       ? [...new Set(raw.memberIds.filter((id) => typeof id === "string" && idSet.has(id)))]
       : [];
     entry.fanLayout = STACK_FAN_LAYOUTS.includes(raw.fanLayout) ? raw.fanLayout : "grid";
+    // 分组一键收成的文件夹记一枚来源标记，方便界面辨认；普通成叠不写。
+    if (raw.packedFromGroup === true) entry.packedFromGroup = true;
   }
   if (typeof raw.stackId === "string" && raw.stackId && idSet.has(raw.stackId)) {
     entry.stackId = raw.stackId;
@@ -422,7 +449,14 @@ export function reconcileMeta(canvasObj, metaObj) {
 
   const annotations = (Array.isArray(src.annotations) ? src.annotations : [])
     .map(normalizeAnnotation)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((ann) => {
+      if (!ann.stackId || isStackEntry({ nodesMeta }, ann.stackId)) return ann;
+      // 归属的文件夹已经不在清理后的元数据里：清掉 stackId，让笔画回到画布可见。
+      const next = { ...ann };
+      delete next.stackId;
+      return next;
+    });
 
   const permissionMode = PERMISSION_MODES.includes(src.permissionMode) ? src.permissionMode : "smart_guard";
 
@@ -463,11 +497,15 @@ function requireNode(canvasObj, id, action) {
   return node;
 }
 
-/** 成员校验：必须真实存在、不能是分组框、不能是另一叠的代表。 */
+/** 成员校验：必须真实存在、不能是分组框、不能是问题卡、不能是另一叠的代表。 */
 function requirePlainMember(canvasObj, meta, id, action) {
   const node = requireNode(canvasObj, id, action);
   if (node.type === "group") {
     throw new StackOpError(`（${action}）分组框不能收进牌堆：${id}`);
+  }
+  const entry = meta && meta.nodesMeta ? meta.nodesMeta[node.id] : null;
+  if (entry && entry.role === "problem") {
+    throw new StackOpError(`（${action}）问题卡是画布起点锚点，不能收进普通文件夹：${id}`);
   }
   if (isStackEntry(meta, node.id)) {
     throw new StackOpError(`（${action}）牌堆不能再套进另一个牌堆：${id}`);
@@ -600,6 +638,15 @@ export function planAddToStack(canvasObj, metaObj, options = {}) {
   return { stackId, memberIds: members, nodesMeta: nextMeta };
 }
 
+/** 可选落点：只收两个有限数字，其余一律当没给。 */
+function normalizeDropPos(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const x = Number(raw.x);
+  const y = Number(raw.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x, y };
+}
+
 /** 把一张卡移出牌堆：清掉归属与归位参照，原生坐标与尺寸一个字都不动。 */
 export function planRemoveFromStack(canvasObj, metaObj, options = {}) {
   const canvas = { nodes: canvasObj.nodes || [], edges: canvasObj.edges || [] };
@@ -616,10 +663,20 @@ export function planRemoveFromStack(canvasObj, metaObj, options = {}) {
   if (!listed.includes(nodeId)) {
     throw new StackOpError(`（removeFromStack）这张卡不在这个叠里：${nodeId}`);
   }
+  const remaining = listed.filter((id) => id !== nodeId);
   const nextMeta = { ...nodesMeta };
-  nextMeta[stackId] = { ...stackEntry, memberIds: listed.filter((id) => id !== nodeId) };
+  if (remaining.length) {
+    nextMeta[stackId] = { ...stackEntry, memberIds: remaining };
+  } else {
+    // 最后一个成员移出后空文件夹不留在画布上：代表卡与元数据一并退场。
+    delete nextMeta[stackId];
+  }
   nextMeta[nodeId] = withCleanStackId(nodesMeta[nodeId]);
-  return { stackId, memberIds: nextMeta[stackId].memberIds, nodesMeta: nextMeta };
+  const out = { stackId, memberIds: remaining, nodesMeta: nextMeta };
+  const dropPos = normalizeDropPos(options.dropPos);
+  if (dropPos) out.dropPos = dropPos;
+  if (!remaining.length && getNode(canvas, stackId)) out.removedNodeIds = [stackId];
+  return out;
 }
 
 /** 拆叠计划：列出要清掉的成员标记与要删除的代表卡，成员原生坐标不动。 */
@@ -637,11 +694,142 @@ export function planUnstack(canvasObj, metaObj, options = {}) {
   const nextMeta = { ...nodesMeta };
   delete nextMeta[stackId];
   for (const id of memberIds) nextMeta[id] = withCleanStackId(nodesMeta[id]);
+  // 归属这个文件夹的手绘笔画一并松绑：清掉 stackId 即回到画布可见。
+  const sourceAnnotations = Array.isArray(meta.annotations) ? meta.annotations : [];
+  const annotations = sourceAnnotations.map((ann) => {
+    if (!ann || ann.stackId !== stackId) return ann;
+    const next = { ...ann };
+    delete next.stackId;
+    return next;
+  });
   return {
     stackId,
     memberIds,
     removedNodeIds: getNode(canvas, stackId) ? [stackId] : [],
     nodesMeta: nextMeta,
+    annotations,
+  };
+}
+
+/** 笔画外接框：用来判断它是否落在分组矩形里。 */
+function annotationBounds(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of points || []) {
+    if (!Array.isArray(p) || p.length < 2) continue;
+    const x = Number(p[0]);
+    const y = Number(p[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * 分组一键收成文件夹：把框内可收纳的卡片、图片、文件与手绘笔画收进一张统一文件夹代表卡。
+ * 只改元数据与新增代表卡，绝不改动成员原生坐标与连线；问题卡、锁定卡、分组与既有叠一概跳过。
+ * @returns {{
+ *   stackId: string, title: string, memberIds: string[], packedAnnotationIds: string[],
+ *   removedNodeIds: string[], nodes: Array<object>, nodesMeta: Record<string, object>, annotations: Array<object>
+ * }}
+ */
+export function planPackGroupToFolder(canvasObj, metaObj, options = {}) {
+  const canvas = { nodes: canvasObj.nodes || [], edges: canvasObj.edges || [] };
+  const meta = metaObj && typeof metaObj === "object" ? metaObj : { nodesMeta: {} };
+  const sourceMeta = meta.nodesMeta && typeof meta.nodesMeta === "object" ? meta.nodesMeta : {};
+  const groupId = str(options.groupId).trim();
+  const groupNode = getNode(canvas, groupId);
+  if (!groupNode || groupNode.type !== "group") {
+    throw new StackOpError(`（packGroupToFolder）这不是一个分组框：${groupId || "空"}`);
+  }
+  const stackId = str(options.stackId).trim() || newId();
+  if (getNode(canvas, stackId) || sourceMeta[stackId]) {
+    throw new StackOpError(`（packGroupToFolder）这个文件夹 ID 已被占用：${stackId}`);
+  }
+  const title = stackTitleOf(options.stackTitle)
+    || stackTitleOf(groupNode.label)
+    || "未命名文件夹";
+
+  const members = (canvas.nodes || []).filter((node) => {
+    if (!node || node.id === groupId) return false;
+    if (node.type === "group") return false;
+    if (!centerInside(node, groupNode)) return false;
+    const entry = sourceMeta[node.id] || {};
+    if (entry.role === "stack" || isStackEntry({ nodesMeta: sourceMeta }, node.id)) return false;
+    if (entry.stackId) return false;
+    if (entry.role === "problem") return false;
+    if (entry.locked === true) return false;
+    return true;
+  });
+  if (!members.length) {
+    throw new StackOpError("（packGroupToFolder）这个分组里还没有可收纳的卡片、图片或文件：先往分组里放几张再收成文件夹");
+  }
+
+  const nodesMeta = {};
+  for (const [id, entry] of Object.entries(sourceMeta)) {
+    if (id === groupId) continue;
+    nodesMeta[id] = { ...(entry || {}) };
+  }
+  members.forEach((node, index) => {
+    const prev = sourceMeta[node.id] || {};
+    nodesMeta[node.id] = {
+      ...prev,
+      stackId,
+      stackOrder: index,
+      originPos: originPosOf(node, prev),
+    };
+  });
+  const first = members[0];
+  const width = Math.max(320, 280, Number(first.width) || 0);
+  const height = Math.max(200, 176, Number(first.height) || 0);
+  const rep = createTextNode({
+    id: stackId,
+    x: Number.isFinite(Number(groupNode.x)) ? Number(groupNode.x) : first.x,
+    y: Number.isFinite(Number(groupNode.y)) ? Number(groupNode.y) : first.y,
+    width,
+    height,
+    text: title,
+  });
+  nodesMeta[stackId] = {
+    role: "stack",
+    stackTitle: title,
+    collapsed: options.collapsed !== false,
+    memberIds: members.map((node) => node.id),
+    fanLayout: STACK_FAN_LAYOUTS.includes(options.fanLayout) ? options.fanLayout : "grid",
+    packedFromGroup: true,
+  };
+
+  const packedAnnotationIds = [];
+  const annotations = (Array.isArray(meta.annotations) ? meta.annotations : []).map((raw) => {
+    const ann = normalizeAnnotation(raw);
+    if (!ann) return null;
+    if (ann.stackId) return ann;
+    const bounds = annotationBounds(ann.points);
+    if (!bounds) return ann;
+    const fullInside = bounds.x >= groupNode.x
+      && bounds.y >= groupNode.y
+      && bounds.x + bounds.width <= groupNode.x + groupNode.width
+      && bounds.y + bounds.height <= groupNode.y + groupNode.height;
+    if (!fullInside && !centerInside(bounds, groupNode)) return ann;
+    packedAnnotationIds.push(ann.id);
+    return { ...ann, stackId };
+  }).filter(Boolean);
+
+  return {
+    stackId,
+    title,
+    memberIds: members.map((node) => node.id),
+    packedAnnotationIds,
+    removedNodeIds: [groupId],
+    nodes: [rep],
+    nodesMeta,
+    annotations,
   };
 }
 
@@ -659,10 +847,17 @@ export function judgeWrite({
   nodesMeta = {},
 } = {}) {
   const ids = [...new Set((Array.isArray(targetIds) ? targetIds : []).filter(Boolean))];
-  const lockedIds = ids.filter((id) => nodesMeta && nodesMeta[id] && nodesMeta[id].locked === true);
+  const metaOf = (id) => (nodesMeta && nodesMeta[id] && typeof nodesMeta[id] === "object" ? nodesMeta[id] : {});
+  const lockedIds = ids.filter((id) => metaOf(id).locked === true);
   const stepBlocked = actor !== "human" && mode === "step_intercept" ? ids : [];
+  // 机器人自建的未锁、未被人改过的草稿卡：允许增量修订与移动，不按拦截卡处理。
+  const robotDraft = (id) => {
+    const entry = metaOf(id);
+    const kind = entry.origin && typeof entry.origin === "object" ? entry.origin.kind : "";
+    return (kind === "robot" || kind === "ai") && entry.locked !== true && entry.humanEdited !== true;
+  };
   const smartBlocked = actor !== "human" && mode === "smart_guard"
-    ? ids.filter((id) => existingIds && typeof existingIds.has === "function" && existingIds.has(id))
+    ? ids.filter((id) => existingIds && typeof existingIds.has === "function" && existingIds.has(id) && !robotDraft(id))
     : [];
   return { ids, lockedIds, stepBlocked, smartBlocked };
 }
@@ -931,6 +1126,7 @@ export function buildKnowledgeCardMarkdown({
   version = "v1.0",
   rolledBackFrom = "",
   whatSolved = "",
+  understanding = "",
   howTo = "",
   boundary = "",
   revisions = [],
@@ -959,6 +1155,12 @@ export function buildKnowledgeCardMarkdown({
     "",
     body(whatSolved),
     "",
+  );
+  const understandingText = body(understanding);
+  if (understandingText || String(status || "") !== "draft") {
+    lines.push("## 我的理解", "", understandingText, "");
+  }
+  lines.push(
     "## 怎么做",
     "",
     body(howTo),

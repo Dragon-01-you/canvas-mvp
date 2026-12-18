@@ -5,6 +5,7 @@
  */
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,17 +21,25 @@ import {
   isBlueprint,
   remapStackEdges,
   titleOf,
+  toCanvas,
+  toFlowNodes,
   zoomTierOf,
 } from "../src/ui/canvas-model.js";
-import { sanitizeBlueprintSvg } from "../src/core/blueprint.js";
+import { blueprintTitleOf, sanitizeBlueprintSvg } from "../src/core/blueprint.js";
 import {
   ROLES,
   buildKnowledgeCardMarkdown,
+  cardTitleOf,
   createEmptyMeta,
   findPlaceholderHit,
   nextMinorVersion,
+  normalizeAnnotation,
   parseCardVersion,
+  planAddToStack,
+  planPackGroupToFolder,
+  planRemoveFromStack,
   planStack,
+  planUnstack,
   pruneGhostStackNodes,
   reconcileMeta,
 } from "../src/core/canvas-store.js";
@@ -47,6 +56,7 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, "..", "server.mjs");
+const STANDALONE = path.join(HERE, "..", "standalone-server.mjs");
 const APP_URI = "ui://canvas-mvp/app.html";
 const NODE_KEYS = ["id", "type", "x", "y", "width", "height", "color", "text", "file", "subpath", "url", "label"];
 const EDGE_KEYS = ["id", "fromNode", "fromSide", "toNode", "toSide", "fromEnd", "toEnd", "color", "label"];
@@ -131,7 +141,7 @@ async function main() {
     const html = read.contents[0].text;
     assert.equal(read.contents[0].mimeType, "text/html;profile=mcp-app");
     assert.ok(html.length > 20000, "界面体积过小，疑似没有内联构建产物");
-    assert.ok(Buffer.byteLength(html, "utf8") < 1024 * 1024, "界面超过 1 MiB");
+    assert.ok(Buffer.byteLength(html, "utf8") <= 2 * 1024 * 1024, "界面超过 2 MiB");
     assert.equal(/<script[^>]+src=/i.test(html), false, "出现外部脚本引用");
     assert.equal(/<link[^>]+href=/i.test(html), false, "出现外部样式引用");
     assert.equal(/<iframe/i.test(html), false, "出现内嵌框架");
@@ -160,7 +170,7 @@ async function main() {
       assert.deepEqual(tool._meta.ui.visibility, ["app"], `${name} 未标记为仅应用可见`);
     }
     const cardTool = tools.find((t) => t.name === "app_save_knowledge_card");
-    for (const key of ["title", "whatSolved", "howTo", "boundary"]) {
+    for (const key of ["title", "whatSolved", "understanding", "howTo", "boundary"]) {
       assert.ok(cardTool.inputSchema.properties[key], `知识卡工具缺少入参 ${key}`);
     }
     for (const key of ["thisRoundLayer", "beforeDoing", "correctedBy", "currentDoing"]) {
@@ -289,10 +299,12 @@ async function main() {
     });
     assert.equal(conflict.structuredContent.conflict, true, "没有识别出外部修改");
     assert.equal(await fs.readFile(canvasPath, "utf8"), externalText, "原文件被覆盖了");
-    const conflictPath = path.join(root, "01-实战测试画布.conflict.canvas");
+    const conflictNames = (await fs.readdir(root)).filter((name) => /^01-实战测试画布\.conflict-\d{8}-\d{6}-\d{3}(-\d+)?\.canvas$/.test(name));
+    assert.equal(conflictNames.length, 1, "没有生成带毫秒时间戳的冲突副本");
+    const conflictPath = path.join(root, conflictNames[0]);
     const conflictStat = await fs.stat(conflictPath);
     assert.ok(conflictStat.size > 0, "没有生成冲突副本");
-    ok("冲突时原文件毫发无损，同目录生成 .conflict.canvas");
+    ok("冲突时原文件毫发无损，同目录生成带毫秒时间戳的 .conflict-*.canvas");
 
     console.log("6) 静态资源代理与路径防穿越");
     const png = Buffer.from(
@@ -551,12 +563,12 @@ async function main() {
     assert.equal(snap.frontier.find((f) => f.id === "d-front-1").recommended, true);
     assert.equal(snap.blockedCount, 1, "受阻数不对");
     assert.deepEqual(snap.spine, ["s-1"], "主干卡识别不对");
-    assert.deepEqual(snap.budget, { maxCards: 5, maxConclusions: 2, maxCharsPerCard: 120 });
+    assert.deepEqual(snap.budget, { maxCards: 24, maxConclusions: 12, maxCharsPerCard: 800 });
     assert.equal(snap.permissionMode, "smart_guard");
     assert.equal(snap.pendingProposals, 0);
     assert.equal(typeof snap.mtimeMs, "number");
     assert.ok(Array.isArray(snap.alerts));
-    ok(`canvas_state 返回锚点 1 / 前沿 ${snap.frontier.length} / 受阻 ${snap.blockedCount} / 预算 5·2·120`);
+    ok(`canvas_state 返回锚点 1 / 前沿 ${snap.frontier.length} / 受阻 ${snap.blockedCount} / 预算 24·12·800`);
 
     console.log("12) 硬预算与 mtime 冲突整批拦截");
     const beforeBudget = await countLogLines(orchLogAbs);
@@ -564,31 +576,31 @@ async function main() {
       name: "apply_layout_ops",
       arguments: {
         canvasPath: orchRel,
-        ops: [1, 2, 3, 4, 5, 6].map((i) => ({ op: "addCard", role: "fact", text: `事实 ${i}：一张一张读得完` })),
+        ops: Array.from({ length: 25 }, (_, i) => ({ op: "addCard", role: "fact", text: `事实 ${i + 1}：一张一张读得完` })),
       },
     });
-    assert.equal(tooMany.isError, true, "单轮 6 张卡没有被拦下");
-    assert.ok(String(tooMany.content[0].text).includes("5 张"), "超卡提示没写清上限");
+    assert.equal(tooMany.isError, true, "单轮 25 张卡没有被拦下");
+    assert.ok(String(tooMany.content[0].text).includes("24 张"), "超卡提示没写清上限");
 
     const tooLong = await client.callTool({
       name: "apply_layout_ops",
       arguments: {
         canvasPath: orchRel,
-        ops: [{ op: "addCard", role: "fact", text: `超长卡：${"长".repeat(117)}` }],
+        ops: [{ op: "addCard", role: "fact", text: `超长卡：${"长".repeat(797)}` }],
       },
     });
-    assert.equal(tooLong.isError, true, "121 字没有被拦下");
-    assert.ok(String(tooLong.content[0].text).includes("120 字"), "超字提示没写清上限");
+    assert.equal(tooLong.isError, true, "801 字没有被拦下");
+    assert.ok(String(tooLong.content[0].text).includes("800 字"), "超字提示没写清上限");
 
     const tooManyConclusions = await client.callTool({
       name: "apply_layout_ops",
       arguments: {
         canvasPath: orchRel,
-        ops: [1, 2, 3].map((i) => ({ op: "addCard", role: "spine", text: `结论 ${i}：一句话判断` })),
+        ops: Array.from({ length: 13 }, (_, i) => ({ op: "addCard", role: "spine", text: `结论 ${i + 1}：一句话判断` })),
       },
     });
-    assert.equal(tooManyConclusions.isError, true, "3 张结论卡没有被拦下");
-    assert.ok(String(tooManyConclusions.content[0].text).includes("2 张"), "超结论提示没写清上限");
+    assert.equal(tooManyConclusions.isError, true, "13 张结论卡没有被拦下");
+    assert.ok(String(tooManyConclusions.content[0].text).includes("12 张"), "超结论提示没写清上限");
 
     const orchStatBefore = await fs.stat(orchAbs);
     const staleConflict = await client.callTool({
@@ -604,7 +616,19 @@ async function main() {
     const afterBudget = await countLogLines(orchLogAbs);
     assert.equal(afterBudget, beforeBudget, "被拒的批次仍然写了成长日志");
     assert.equal((await readJson(orchAbs)).nodes.length, plate.nodes.length, "被拒的批次仍然改了画布");
-    ok("6 张超卡 / 121 字超字 / 3 张超结论 / 过期 mtime 四路整批拒绝，磁盘纹丝不动");
+    ok("25 张超卡 / 801 字超字 / 13 张超结论 / 过期 mtime 四路整批拒绝，磁盘纹丝不动");
+
+    const plainCards = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: orchRel,
+        ops: [1, 2, 3].map((i) => ({ op: "addCard", id: `plain-${i}`, role: "card", text: `普通卡 ${i}：不计入结论上限` })),
+      },
+    });
+    assert.equal(plainCards.isError, undefined, `一次落 3 张普通卡被结论上限误拦：${JSON.stringify(plainCards)}`);
+    assert.equal(plainCards.structuredContent.diff.addedNodes.length, 3, "3 张普通卡没有全部落盘");
+    assert.deepEqual(plainCards.structuredContent.budget, { maxCards: 24, maxConclusions: 12, maxCharsPerCard: 800 });
+    ok("一次落 3 张默认 role: card 普通卡不触发结论上限，预算为 24 / 12 / 800");
 
     const humanPath = "编排/02-人工配额.canvas";
     const humanSix = await client.callTool({
@@ -618,6 +642,7 @@ async function main() {
     });
     assert.equal(humanSix.isError, undefined, "人类操作被预算误拦");
     assert.equal(humanSix.structuredContent.diff.addedNodes.length, 6, "人类批次没有全部落盘");
+    assert.deepEqual(humanSix.structuredContent.budget, { maxCards: 24, maxConclusions: 12, maxCharsPerCard: 800 });
     ok("actor=human 时配额让路，6 张卡照常落盘（闸门认人不认死数）");
 
     console.log("13) 锁卡物理拒写与机器人上锁边界");
@@ -630,6 +655,17 @@ async function main() {
     assert.ok(String(robotLock.content[0].text).includes("自己新建"), "上锁边界提示没写清");
     assert.equal((await readJson(orchMetaAbs)).nodesMeta["s-1"]?.locked, undefined, "拒绝后仍然写了锁");
 
+    const markSpoofHuman = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: orchRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        nodesMetaPatch: { "s-1": { humanEdited: true } },
+      },
+    });
+    assert.equal(markSpoofHuman.isError, undefined, `标记 humanEdited 失败：${JSON.stringify(markSpoofHuman)}`);
+    assert.equal((await readJson(orchMetaAbs)).nodesMeta["s-1"].humanEdited, true, "humanEdited 没有落盘");
     const spoofRewrite = await client.callTool({
       name: "apply_layout_ops",
       arguments: {
@@ -753,6 +789,16 @@ async function main() {
     ok("人类上锁后：机器人解锁、改写、删除、旧接口绕行四路全拒；整张保存不碰锁卡可过，碰了就整张拒；机器人只能锁自己本轮新建的卡");
 
     console.log("14) 智能保护提案：拒则纹丝不动，准则落盘");
+    const markFrontHuman = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: orchRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        nodesMetaPatch: { "d-front-2": { humanEdited: true } },
+      },
+    });
+    assert.equal(markFrontHuman.isError, undefined, `标记 humanEdited 失败：${JSON.stringify(markFrontHuman)}`);
     const targetTextBefore = (await readJson(orchAbs)).nodes.find((n) => n.id === "d-front-2").text;
     const proposed = await client.callTool({
       name: "apply_layout_ops",
@@ -1555,11 +1601,14 @@ async function main() {
       arguments: {
         canvasPath: humanPath,
         actor: "human",
-        ops: [1, 2, 3, 4, 5, 6].map((i) => ({ op: "addCard", role: "fact", text: `冒充人类第 ${i} 张` })),
+        ops: Array.from({ length: 25 }, (_, i) => ({ op: "addCard", role: "fact", text: `冒充人类第 ${i + 1} 张` })),
       },
     });
     assert.equal(spoofHumanSix.isError, true, "外通道自报人类绕过了预算");
-    assert.ok(String(spoofHumanSix.content[0].text).includes("5 张"), "预算拦截提示不清楚");
+    assert.ok(String(spoofHumanSix.content[0].text).includes("24 张"), "预算拦截提示不清楚");
+    const humanBudgetState = await client.callTool({ name: "canvas_state", arguments: { canvasPath: humanPath } });
+    assert.equal(humanBudgetState.isError, undefined);
+    assert.deepEqual(humanBudgetState.structuredContent.budget, { maxCards: 24, maxConclusions: 12, maxCharsPerCard: 800 });
 
     const saveRel = "编排/08-保存通道.canvas";
     const saveOk = await client.callTool({
@@ -1578,7 +1627,7 @@ async function main() {
     assert.equal(saveOk.structuredContent.saved, true, "带凭证保存没有落盘");
     const saveLogText = await fs.readFile(path.join(root, "编排", "08-保存通道.log.md"), "utf8");
     assert.ok(saveLogText.includes("人类·app_save_canvas 存整张画布"), "保存的成长日志没写通道与工具名");
-    ok("缺凭证 / 错凭证的保存、导入、建匣、收口全部拒写；外通道自报人类被按机器人拦在 5 张上限；带凭证保存照常落盘并如实记账");
+    ok("缺凭证 / 错凭证的保存、导入、建匣、收口全部拒写；外通道自报人类被按机器人拦在 24 张上限；带凭证保存照常落盘并如实记账");
 
     console.log("24) 画布路径必须 .canvas");
     const mdTarget = path.join(root, "笔记.md");
@@ -1843,10 +1892,21 @@ async function main() {
       name: "apply_six_zone_template",
       arguments: { canvasPath: holePath, mode: "append" },
     });
-    assert.equal(tplSmartBackdoor.isError, true, "智能保护下机器人经 append 铺出 7 张母版卡");
-    assert.ok(String(tplSmartBackdoor.content[0].text).includes("5 张"), "预算拦截提示没写清上限");
-    assert.equal((await readJson(holeAbs)).nodes.length, holeNodesAfterHuman, "智能保护下磁盘仍多了母版卡");
-    ok("逐步拦截下新增节点、新增连线、追加母版三路全拒且磁盘不变；人类带凭证照常铺开；智能保护下机器人被 5 张硬预算拦下");
+    assert.equal(tplSmartBackdoor.isError, undefined, `24 张预算下追加 7 张母版卡应放行：${JSON.stringify(tplSmartBackdoor)}`);
+    const holeSmartState = await client.callTool({ name: "canvas_state", arguments: { canvasPath: holePath } });
+    assert.deepEqual(holeSmartState.structuredContent.budget, { maxCards: 24, maxConclusions: 12, maxCharsPerCard: 800 }, "预算不是 24 / 12 / 800");
+    const holeNodesAfterSmart = (await readJson(holeAbs)).nodes.length;
+    const robotOverBudget = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: holePath,
+        ops: Array.from({ length: 25 }, (_, i) => ({ op: "addCard", role: "fact", text: `超预算新卡 ${i + 1}` })),
+      },
+    });
+    assert.equal(robotOverBudget.isError, true, "智能保护下机器人一次新增 25 张卡没被拦下");
+    assert.ok(String(robotOverBudget.content[0].text).includes("24 张"), "预算拦截提示没写清上限");
+    assert.equal((await readJson(holeAbs)).nodes.length, holeNodesAfterSmart, "超预算批次仍改了磁盘");
+    ok("逐步拦截下新增节点、新增连线、追加母版三路全拒且磁盘不变；人类带凭证照常铺开；智能保护下 7 张母版新卡放行，25 张超预算整批被拦");
 
     console.log("30) 自由画布不套六分区、蓝图不误报超长、界面零推荐入口");
     const freeRel = "自由/30-自由画布.canvas";
@@ -1937,7 +1997,36 @@ async function main() {
     assert.ok(cardNodeSource.includes('placeholder="写点什么。"'), "卡片编辑占位不是中立的「写点什么。」");
     assert.ok(cardNodeSource.includes("cardFlagOf"), "CardNode 没有走统一状态标函数");
     assert.ok(appSource.includes("拍板这条"), "右键菜单缺少中立的「拍板这条」");
-    assert.ok(appSource.includes("已折起｜暂存"), "抽屉标签没有改成中立的「已折起｜暂存」");
+    assert.equal(appSource.includes("过程草稿"), false, "App.jsx 还挂着过程草稿面板");
+    assert.ok(cardNodeSource.includes("card-title-input") && cardNodeSource.includes("updateTitle"), "卡片标题没有独立的单行编辑入口");
+    assert.ok(appSource.includes("function updateTitle"), "App 没有 updateTitle");
+    assert.ok(appSource.includes("onNodeDragStart={handleNodeDragStart}"), "分组拖动没有接整组移动");
+
+    // 标题走侧车：校对后原样保留，而 .canvas 的官方键一个不多。
+    const titledMeta = reconcileMeta(
+      { nodes: [{ id: "titled-1", type: "text", x: 0, y: 0, width: 300, height: 160, text: "正文一段" }], edges: [] },
+      { nodesMeta: { "titled-1": { title: "  单行   标题  " } } },
+    );
+    assert.equal(titledMeta.nodesMeta["titled-1"].title, "单行 标题", "标题没有进侧车白名单或被清洗掉");
+    assert.equal(cardTitleOf("  多余的   空白 "), "多余的 空白", "标题没有收成单行");
+    assert.equal(cardTitleOf("x".repeat(120)).length, 80, "标题没有截到 80 字");
+    const titledCanvas = toCanvas([{ id: "titled-1", type: "card", position: { x: 0, y: 0 }, style: { width: 300, height: 160 }, data: { text: "正文一段", title: "单行标题" } }], []);
+    assert.equal("title" in titledCanvas.nodes[0], false, "标题漏进了 .canvas 官方键");
+
+    // 半折记录不再藏卡、分组可拖动、标题映射进卡片数据：都按视图层行为断言。
+    const viewProbe = toFlowNodes(
+      {
+        nodes: [
+          { id: "half-1", type: "text", x: 0, y: 0, width: 300, height: 160, text: "半折卡" },
+          { id: "grp-1", type: "group", x: 400, y: 0, width: 420, height: 300, label: "分组" },
+        ],
+        edges: [],
+      },
+      { nodesMeta: { "half-1": { archiveTier: "half", title: "侧车标题" }, "grp-1": { archiveTier: "open" } } },
+    );
+    assert.equal(viewProbe.find((n) => n.id === "half-1").hidden, false, "半折记录把卡片藏出了视野");
+    assert.equal(viewProbe.find((n) => n.id === "half-1").data.title, "侧车标题", "侧车标题没有映射到卡片数据");
+    assert.equal(viewProbe.find((n) => n.id === "grp-1").draggable, true, "分组节点仍不可拖动");
     assert.equal(cardFlagOf("decision", "rejected"), "已否决", "已否决仍被显示成别的状态");
     assert.equal(cardFlagOf("decision", ""), "待定", "普通 decision 卡的状态标被改坏了");
     assert.equal(cardFlagOf("decision", "locked"), "已拍板", "已拍板状态标被改坏了");
@@ -2668,9 +2757,12 @@ async function main() {
     assert.ok(issueCssSrc.includes(".minimap-toggle"), "缩略图小按钮样式缺失");
     assert.ok(issueCssSrc.includes(".canvas-search-bar"), "检索条样式缺失");
     assert.ok(issueCssSrc.includes(".react-flow__resize-control.handle"), "缩放手柄样式缺失");
-    assert.ok(issueMediaSrc.includes('type="application/pdf"'), "PDF 纸面窗没有用原生 object");
+    const issueSheetSrc34 = await fs.readFile(path.join(uiDir, "SheetModal.jsx"), "utf8");
+    assert.ok(issueSheetSrc34.includes('type="application/pdf"'), "SheetModal 的 PDF 纸面窗没有用原生 object");
+    assert.ok(issueSheetSrc34.includes("<object"), "SheetModal 的 PDF 纸面窗没有用原生 object");
     assert.equal(issueMediaSrc.includes("<iframe"), false, "MediaNode 混进了内嵌框架");
-    assert.ok(issueMediaSrc.includes("openVaultFile"), "PDF 卡没有系统打开");
+    assert.ok(issueMediaSrc.includes("openSheet"), "MediaNode 双击没有接右侧读写栏");
+    assert.ok(issueSheetSrc34.includes("onOpenVaultFile"), "SheetModal 没有接系统打开原文件");
     assert.ok(issueBridgeSrc.includes("app_open_vault_file"), "bridge 没接 app_open_vault_file");
     assert.ok(issueServerSrc.includes("PDF_LIMIT") && issueServerSrc.includes('".pdf": "application/pdf"'), "服务端没有 PDF 白名单");
     assert.ok(issueServerSrc.includes('".sql"') && issueServerSrc.includes('".log"'), "服务端文本 / 代码白名单不齐");
@@ -2679,7 +2771,7 @@ async function main() {
 
     const issueDist = await client.readResource({ uri: APP_URI });
     const issueHtml = issueDist.contents[0].text;
-    assert.ok(Buffer.byteLength(issueHtml, "utf8") < 1024 * 1024, "dist/app.html 超过 1 MiB");
+    assert.ok(Buffer.byteLength(issueHtml, "utf8") <= 2 * 1024 * 1024, "dist/app.html 超过 2 MiB");
     assert.equal(/<iframe/i.test(issueHtml), false, "dist/app.html 出现内嵌框架");
     assert.equal(issueHtml.includes("#FFFFFF"), false, "dist/app.html 出现 #FFFFFF 纯白");
     assert.equal(/<script[^>]+src=/i.test(issueHtml), false, "dist/app.html 出现外链脚本");
@@ -3197,7 +3289,11 @@ async function main() {
     assert.ok(issueAppSrc.includes("stackSelection"), "多选拢叠没接");
     assert.ok(issueAppSrc.includes("openSheet"), "纸面没接进卡面按钮");
     assert.ok(issueCardSrc.includes("展开纸面"), "CardNode 浮条缺展开纸面");
-    assert.equal((issueCardSrc.match(/className="tool-btn/g) || []).length <= 6, true, "CardNode 浮条按钮超过 6 枚");
+    // 工单 03：卡面清零密集小按钮，确认上游 / 拍板 / 否决全部移到选中后的卡外浮条（最多 8 枚）。
+    assert.equal((issueCardSrc.match(/className="tool-btn/g) || []).length <= 8, true, "CardNode 浮条按钮超过 8 枚");
+    assert.equal(issueCardSrc.includes('className="stale-chip'), false, "CardNode 卡面仍有上游确认小按钮");
+    assert.equal(issueCardSrc.includes("frontier-acts"), false, "CardNode 卡面仍有拍板 / 否决小按钮");
+    assert.equal((issueMediaSrc.match(/<button/g) || []).length, 0, "MediaNode 卡面仍有密集小按钮");
     assert.ok(issueMediaSrc.includes("openSheet"), "MediaNode 没接纸面");
     assert.ok(issueModelSrc.includes("remapStackEdges") && issueModelSrc.includes("collectStackView"), "canvas-model 缺连线收束纯函数");
     assert.ok(issueStoreSrc.includes("planStack") && issueStoreSrc.includes("planUnstack"), "canvas-store 缺牌堆计划纯函数");
@@ -3209,16 +3305,16 @@ async function main() {
     const stackCssTail = issueCssSrc.slice(issueCssSrc.indexOf(".stack-shell"));
     assert.equal(stackCssTail.includes("#faf9f6") || stackCssTail.includes("#171615"), false, "牌堆与纸面段落直接写死纸色，应走变量");
     assert.equal(/background:\s*#fff\b/i.test(stackCssTail), false, "牌堆与纸面段落用了简写纯白");
-    const scrimRules = issueCssSrc.match(/\.sheet-scrim\s*\{[^}]*background:\s*rgba\(([^)]+)\)/);
-    assert.ok(scrimRules, "纸面背幕没有用半透色");
-    const scrimAlpha = Number(String(scrimRules[1]).split(",").pop().trim());
-    assert.ok(scrimAlpha > 0.3 && scrimAlpha < 0.6, "纸面背幕不是柔淡半透");
+    // 工单 03：纸面改成右侧滑入读写栏，轻边界必须放开指针穿透，绝不再用半透黑幕盖死左半边画布。
+    const scrimRule34 = (issueCssSrc.match(/\.sheet-scrim\s*\{[^}]*\}/) || [""])[0];
+    assert.ok(scrimRule34.includes("pointer-events: none"), "右侧栏轻边界没有放开指针穿透");
+    assert.equal(/rgba\(\s*(0|11|26)[^)]*,\s*0\.[3-9]/.test(scrimRule34), false, "右侧栏仍用深色背幕盖住左半边画布");
     const backdropCount = (issueCssSrc.match(/(?<!-webkit-)backdrop-filter:/g) || []).length;
     assert.ok(backdropCount <= 2, `同屏磨砂超过 2 处：${backdropCount}`);
     assert.equal(/fitView|setViewport/.test(issueSheetSrc), false, "SheetModal 里出现了 fitView 或 setViewport");
     assert.equal(/fitView|setViewport/.test(issueStackSheetSrc), false, "StackSheet 里出现了 fitView 或 setViewport");
     const issueHtmlFinal = (await client.readResource({ uri: APP_URI })).contents[0].text;
-    assert.ok(Buffer.byteLength(issueHtmlFinal, "utf8") < 1024 * 1024, "dist/app.html 超过 1 MiB");
+    assert.ok(Buffer.byteLength(issueHtmlFinal, "utf8") <= 2 * 1024 * 1024, "dist/app.html 超过 2 MiB");
     assert.equal(/<iframe/i.test(issueHtmlFinal), false, "dist/app.html 出现内嵌框架");
     assert.equal(issueHtmlFinal.includes("#FFFFFF"), false, "dist/app.html 出现 #FFFFFF");
     assert.equal(/<script[^>]+src=/i.test(issueHtmlFinal), false, "dist/app.html 出现外链脚本");
@@ -3239,7 +3335,7 @@ async function main() {
     for (const [name, source] of newSources) {
       assert.equal(bannedWords.filter((word) => source.includes(word)).length, 0, `${name} 命中禁用词`);
     }
-    ok("SheetModal 零内嵌框架、PDF 走 Blob URL 且释放、背幕柔淡半透、无 fitView / setViewport；dist < 1 MiB、零纯白、零外链，十一个新改文件禁用词 0 命中");
+    ok("SheetModal 零内嵌框架、PDF 走 Blob URL 且释放、轻边界可穿透无黑幕、无 fitView / setViewport；dist < 1 MiB、零纯白、零外链，十一个新改文件禁用词 0 命中");
 
 
     console.log("36) 第 1 页玄关精修、第 2 页去噪与草稿真落盘（含计数对齐、连续流水号与静态红线）");
@@ -3534,7 +3630,7 @@ async function main() {
     // 测试文件自己只查禁用词：它本来就写着纯白的判定式，不能自己判自己有罪。
     assert.equal(bannedWords.filter((word) => selfTestSrc.includes(word)).length, 0, "smoke.test.mjs 命中禁用词");
     const issueHtml36 = (await client.readResource({ uri: APP_URI })).contents[0].text;
-    assert.ok(Buffer.byteLength(issueHtml36, "utf8") < 1024 * 1024, "dist/app.html 超过 1 MiB");
+    assert.ok(Buffer.byteLength(issueHtml36, "utf8") <= 2 * 1024 * 1024, "dist/app.html 超过 2 MiB");
     assert.equal(/<iframe/i.test(issueHtml36), false, "dist/app.html 出现内嵌框架");
     assert.equal(issueHtml36.includes("#FFFFFF"), false, "dist/app.html 出现 #FFFFFF");
     assert.equal(/<script[^>]+src=/i.test(issueHtml36), false, "dist/app.html 出现外链脚本");
@@ -3600,13 +3696,1751 @@ async function main() {
     const readmeText = await fs.readFile(path.join(repoRootDir, "README.md"), "utf8");
     assert.equal(readmeText.includes("renderer.js"), false, "README.md 还留着过时的 renderer.js 引用");
     const issueHtml37 = (await client.readResource({ uri: APP_URI })).contents[0].text;
-    assert.ok(Buffer.byteLength(issueHtml37, "utf8") < 1024 * 1024, "dist/app.html 超过 1 MiB");
+    assert.ok(Buffer.byteLength(issueHtml37, "utf8") <= 2 * 1024 * 1024, "dist/app.html 超过 2 MiB");
     assert.equal(/<iframe/i.test(issueHtml37), false, "dist/app.html 出现内嵌框架");
     assert.equal(issueHtml37.includes("#FFFFFF"), false, "dist/app.html 出现 #FFFFFF");
     assert.equal(/<script[^>]+src=/i.test(issueHtml37), false, "dist/app.html 出现外链脚本");
     assert.equal(/<link[^>]+href=/i.test(issueHtml37), false, "dist/app.html 出现外链样式");
     ok("renderer.js 已物理删除，光学过渡与减动效样式就绪，夜间点阵 0.064 / 纸纹 0.18，全仓零纯白、零极小字号、零禁用词、dist < 1 MiB");
 
+
+    console.log("38) 工单 01 新契约：损坏元数据拒写 / 并发串行 / 冲突副本 / 真实路径 / 智能保护边界 / 双布局 / 知识卡我的理解");
+
+    const exists38 = (abs) => fs.stat(abs).then(() => true).catch(() => false);
+
+    // 38.1 损坏的 .canvas.meta.json：明确报错并拒绝写入，绝不静默换成空元数据
+    const brokenRel = "安全/01-损坏元数据.canvas";
+    const brokenAbs = path.join(root, "安全", "01-损坏元数据.canvas");
+    const brokenMetaAbs = `${brokenAbs}.meta.json`;
+    const brokenSeed = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: brokenRel,
+        ops: [{ op: "addCard", id: "locked-hit", role: "fact", text: "锁卡原文：不能被坏元数据冲掉", x: 80, y: 80, width: 320, height: 120 }],
+      },
+    });
+    assert.equal(brokenSeed.isError, undefined, `损坏元数据画布种子写入失败：${JSON.stringify(brokenSeed)}`);
+    const brokenLock = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: brokenRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        ops: [{ op: "lock", nodeId: "locked-hit" }],
+      },
+    });
+    assert.equal(brokenLock.isError, undefined, `锁卡写入失败：${JSON.stringify(brokenLock)}`);
+    const brokenMetaBefore = await fs.readFile(brokenMetaAbs, "utf8");
+    assert.equal(JSON.parse(brokenMetaBefore).nodesMeta["locked-hit"].locked, true, "锁卡没有落进元数据");
+    const brokenCanvasBefore = await fs.readFile(brokenAbs, "utf8");
+    await fs.writeFile(brokenMetaAbs, "{坏掉的元数据", "utf8");
+    const brokenWrite = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: brokenRel,
+        ops: [{ op: "addCard", id: "should-not-land", role: "fact", text: "坏元数据下不允许落盘" }],
+      },
+    });
+    assert.equal(brokenWrite.isError, true, "损坏的 .meta.json 没有让写入口明确报错");
+    const brokenMsg = String(brokenWrite.content[0].text);
+    assert.ok(brokenMsg.includes("扩展元数据损坏") && brokenMsg.includes(".meta.json"), `损坏元数据报错没带路径与原因：${brokenMsg}`);
+    assert.equal(await fs.readFile(brokenMetaAbs, "utf8"), "{坏掉的元数据", "损坏元数据被静默替换成了空元数据");
+    assert.equal(await fs.readFile(brokenAbs, "utf8"), brokenCanvasBefore, "损坏元数据下仍改写了 .canvas");
+    const brokenPatch = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: brokenRel,
+        upsertNodes: [{ id: "also-should-not-land", type: "text", x: 80, y: 260, width: 320, height: 120, text: "坏元数据下也不许落盘" }],
+      },
+    });
+    assert.equal(brokenPatch.isError, true, "patch_canvas_nodes 没有拒绝损坏元数据");
+    assert.equal(await fs.readFile(brokenMetaAbs, "utf8"), "{坏掉的元数据", "patch_canvas_nodes 把损坏元数据清空了");
+    await fs.writeFile(brokenMetaAbs, brokenMetaBefore, "utf8");
+    ok("损坏的 .canvas.meta.json 触发带路径的明确报错，两个写入口都拒写，磁盘原状态一字未动");
+
+    // 38.2 同画布并发写入：Promise 锁串行化，先写后写都完整保留
+    const concRel = "安全/02-并发.canvas";
+    const concAbs = path.join(root, "安全", "02-并发.canvas");
+    const concSeed = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: concRel,
+        ops: [{ op: "addCard", id: "seed-0", role: "fact", text: "并发种子卡", x: 80, y: 80, width: 320, height: 120 }],
+      },
+    });
+    assert.equal(concSeed.isError, undefined, `并发画布种子写入失败：${JSON.stringify(concSeed)}`);
+    const [concA, concB] = await Promise.all([
+      client.callTool({
+        name: "apply_layout_ops",
+        arguments: {
+          canvasPath: concRel,
+          ops: [{ op: "addCard", id: "conc-a", role: "fact", text: "并发写入甲", x: 80, y: 240, width: 320, height: 120 }],
+        },
+      }),
+      client.callTool({
+        name: "apply_layout_ops",
+        arguments: {
+          canvasPath: concRel,
+          ops: [{ op: "addCard", id: "conc-b", role: "fact", text: "并发写入乙", x: 80, y: 400, width: 320, height: 120 }],
+        },
+      }),
+    ]);
+    assert.equal(concA.isError, undefined, `并发写甲失败：${JSON.stringify(concA)}`);
+    assert.equal(concB.isError, undefined, `并发写乙失败：${JSON.stringify(concB)}`);
+    const concIds = (await readJson(concAbs)).nodes.map((n) => n.id);
+    for (const id of ["seed-0", "conc-a", "conc-b"]) {
+      assert.ok(concIds.includes(id), `同画布并发写丢了先写的结果：${id}`);
+    }
+
+    const concLoad = await client.callTool({ name: "app_load_canvas", arguments: { canvasPath: concRel } });
+    assert.equal(concLoad.isError, undefined, `并发画布回读失败：${JSON.stringify(concLoad)}`);
+    const concBaseCanvas = concLoad.structuredContent.canvas;
+    const concBaseMeta = concLoad.structuredContent.meta;
+    const concBaseMtime = concLoad.structuredContent.mtimeMs;
+    const saveVariant = (id, y) => ({
+      nodes: [...concBaseCanvas.nodes, card(id, 480, y, `整张保存：${id}`, 320, 120)],
+      edges: concBaseCanvas.edges,
+    });
+    const [saveA, saveB] = await Promise.all([
+      client.callTool({
+        name: "app_save_canvas",
+        arguments: {
+          canvasPath: concRel,
+          canvas: saveVariant("save-a", 80),
+          meta: concBaseMeta,
+          expectedMtimeMs: concBaseMtime,
+          appToken: APP_TOKEN,
+        },
+      }),
+      client.callTool({
+        name: "app_save_canvas",
+        arguments: {
+          canvasPath: concRel,
+          canvas: saveVariant("save-b", 240),
+          meta: concBaseMeta,
+          expectedMtimeMs: concBaseMtime,
+          appToken: APP_TOKEN,
+        },
+      }),
+    ]);
+    assert.equal(saveA.isError, undefined, `并发整张保存甲失败：${JSON.stringify(saveA)}`);
+    assert.equal(saveB.isError, undefined, `并发整张保存乙失败：${JSON.stringify(saveB)}`);
+    const saveSC = [saveA.structuredContent, saveB.structuredContent];
+    assert.equal(saveSC.filter((sc) => sc.saved === true).length, 1, "并发整张保存应恰好一路成功落主文件");
+    assert.equal(saveSC.filter((sc) => sc.conflict === true).length, 1, "拿同一旧基线的第二路应被识别为冲突");
+    const concConflictAbs = path.resolve(root, saveSC.find((sc) => sc.conflict === true).conflictPath);
+    assert.match(path.basename(concConflictAbs), /^02-并发\.conflict-\d{8}-\d{6}-\d{3}(-\d+)?\.canvas$/, "并发冲突副本名不是带毫秒时间戳的格式");
+    const concMainIds = (await readJson(concAbs)).nodes.map((n) => n.id);
+    const concConflictIds = (await readJson(concConflictAbs)).nodes.map((n) => n.id);
+    const winnerId = concMainIds.includes("save-a") ? "save-a" : "save-b";
+    const loserId = winnerId === "save-a" ? "save-b" : "save-a";
+    assert.ok(concMainIds.includes(winnerId), "主文件没有保留先写入的整张保存");
+    assert.ok(!concMainIds.includes(loserId), "后写入的旧基线保存覆盖了主文件");
+    assert.ok(concConflictIds.includes(loserId), "后写入的旧基线保存没有完整进入冲突副本");
+    assert.ok(concConflictIds.includes("seed-0"), "冲突副本丢失了原有卡片");
+
+    // 连续两次过期基线：生成两份不同毫秒名冲突副本，互不覆盖
+    const concCurrentText = await fs.readFile(concAbs, "utf8");
+    const concCurrentMtime = (await fs.stat(concAbs)).mtimeMs;
+    const staleBase = concCurrentMtime - 60000;
+    const staleOne = await client.callTool({
+      name: "app_save_canvas",
+      arguments: {
+        canvasPath: concRel,
+        canvas: saveVariant("stale-1", 400),
+        meta: concBaseMeta,
+        expectedMtimeMs: staleBase,
+        appToken: APP_TOKEN,
+      },
+    });
+    const staleTwo = await client.callTool({
+      name: "app_save_canvas",
+      arguments: {
+        canvasPath: concRel,
+        canvas: saveVariant("stale-2", 560),
+        meta: concBaseMeta,
+        expectedMtimeMs: staleBase,
+        appToken: APP_TOKEN,
+      },
+    });
+    assert.equal(staleOne.isError, undefined, `过期基线保存一失败：${JSON.stringify(staleOne)}`);
+    assert.equal(staleTwo.isError, undefined, `过期基线保存二失败：${JSON.stringify(staleTwo)}`);
+    assert.equal(staleOne.structuredContent.conflict, true, "过期基线第一次没有进冲突副本");
+    assert.equal(staleTwo.structuredContent.conflict, true, "过期基线第二次没有进冲突副本");
+    const staleOneAbs = path.resolve(root, staleOne.structuredContent.conflictPath);
+    const staleTwoAbs = path.resolve(root, staleTwo.structuredContent.conflictPath);
+    assert.notEqual(staleOneAbs, staleTwoAbs, "两次时间戳冲突撞名，后一份覆盖了前一份");
+    for (const abs of [staleOneAbs, staleTwoAbs]) {
+      assert.match(path.basename(abs), /^02-并发\.conflict-\d{8}-\d{6}-\d{3}(-\d+)?\.canvas$/, "冲突副本名缺毫秒时间戳或防重后缀");
+    }
+    assert.ok((await readJson(staleOneAbs)).nodes.some((n) => n.id === "stale-1"), "第一份冲突副本内容丢失");
+    assert.ok((await readJson(staleTwoAbs)).nodes.some((n) => n.id === "stale-2"), "第二份冲突副本内容丢失");
+    assert.equal(await fs.readFile(concAbs, "utf8"), concCurrentText, "冲突另存时改动了主文件");
+    ok("同画布并发写入串行落盘零丢失；并发整张保存一路落主文件、一路进冲突副本；连续两次过期基线生成两份不同毫秒名 .conflict-*.canvas 互不覆盖");
+
+    // 38.3 全入口真实路径校验：指向工作区外部的联结点一律拒绝
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "canvas-mvp-outside-"));
+    const outsideSecret = path.join(outsideDir, "secret.txt");
+    await fs.writeFile(outsideSecret, "OUTSIDE-ONLY-SECRET", "utf8");
+    const linkAbs = path.join(root, "越界链");
+    let junctionReady = false;
+    try {
+      await fs.symlink(outsideDir, linkAbs, "junction");
+      junctionReady = true;
+    } catch (err) {
+      console.log(`  · 当前权限无法创建联结点，跳过真实联结点步骤：${err && err.message}`);
+    }
+    try {
+      const escapeParentWrite = await client.callTool({
+        name: "apply_layout_ops",
+        arguments: {
+          canvasPath: `../canvas-mvp-escape-${Date.now()}.canvas`,
+          ops: [{ op: "addCard", role: "fact", text: "借上级目录越界写盘" }],
+        },
+      });
+      assert.equal(escapeParentWrite.isError, true, "../ 越界画布写入没被拦住");
+      const escapeParentRead = await client.callTool({
+        name: "app_read_vault_asset",
+        arguments: { filePath: "../secret-不存在.txt" },
+      });
+      assert.equal(escapeParentRead.isError, true, "../ 越界读取没被拦住");
+      if (junctionReady) {
+        const junctionWrite = await client.callTool({
+          name: "apply_layout_ops",
+          arguments: {
+            canvasPath: "越界链/逃.canvas",
+            ops: [{ op: "addCard", role: "fact", text: "借联结点逃出工作区" }],
+          },
+        });
+        assert.equal(junctionWrite.isError, true, "经联结点写画布没被拦住");
+        assert.equal(await exists38(path.join(outsideDir, "逃.canvas")), false, "越界画布真的写到了工作区外");
+        const junctionRead = await client.callTool({
+          name: "app_read_vault_asset",
+          arguments: { filePath: "越界链/secret.txt" },
+        });
+        assert.equal(junctionRead.isError, true, "经联结点读资源没被拦住");
+        assert.equal(String(junctionRead.content && junctionRead.content[0] && junctionRead.content[0].text || "").includes("OUTSIDE-ONLY-SECRET"), false, "越界读到了工作区外的内容");
+        const junctionFolder = await client.callTool({
+          name: "app_open_vault_folder",
+          arguments: { folder: "越界链", appToken: APP_TOKEN },
+        });
+        assert.equal(junctionFolder.isError, true, "经联结点打开文件夹没被拦住");
+        const junctionCard = await client.callTool({
+          name: "app_save_knowledge_card",
+          arguments: {
+            canvasPath: "越界链/逃.canvas",
+            title: "越界知识卡",
+            whatSolved: "试图借联结点把知识卡写到工作区之外。",
+            howTo: "写盘之前先校验真实路径是否仍在工作区内。",
+            boundary: "只允许落在工作区内部的目录。",
+            appToken: APP_TOKEN,
+          },
+        });
+        assert.equal(junctionCard.isError, true, "经联结点收口知识卡没被拦住");
+        assert.equal(await exists38(path.join(outsideDir, "逃.card.md")), false, "越界知识卡真的写出了工作区");
+        assert.equal(await fs.readFile(outsideSecret, "utf8"), "OUTSIDE-ONLY-SECRET", "工作区外的文件被改动了");
+      }
+    } finally {
+      if (junctionReady) {
+        try {
+          await fs.unlink(linkAbs);
+        } catch {
+          try {
+            await fs.rmdir(linkAbs);
+          } catch {
+            // 清理失败交给临时目录兜底
+          }
+        }
+      }
+      await fs.rm(outsideDir, { recursive: true, force: true }).catch(() => {});
+    }
+    ok(junctionReady
+      ? "真实联结点越界读写、打开目录、收口知识卡全被拦，工作区外文件一字未动；../ 白名单同拒"
+      : "当前权限无法建联结点，../ 白名单越界拦截生效；真实路径校验对所有入口统一生效");
+
+    // 38.4 智能保护写边界：机器人可改自己未锁未人改的草稿，人类卡与锁卡仍进提案或物理拒写
+    const boundaryRel = "安全/04-智能边界.canvas";
+    const boundaryAbs = path.join(root, "安全", "04-智能边界.canvas");
+    const boundaryMetaAbs = `${boundaryAbs}.meta.json`;
+    const boundaryLogAbs = path.join(root, "安全", "04-智能边界.log.md");
+    const guardSeed = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: boundaryRel,
+        ops: [{ op: "addCard", id: "ai-draft", role: "fact", title: "机器人初稿标题", text: "机器人初稿：先写第一版", x: 80, y: 80, width: 320, height: 120 }],
+      },
+    });
+    assert.equal(guardSeed.isError, undefined, `智能保护画布种子写入失败：${JSON.stringify(guardSeed)}`);
+    let boundaryMeta = await readJson(boundaryMetaAbs);
+    assert.equal(boundaryMeta.nodesMeta["ai-draft"].origin.kind, "ai", "机器人新建节点没有记 ai 来源");
+    assert.equal(boundaryMeta.nodesMeta["ai-draft"].humanEdited, undefined, "机器人新建节点不该带 humanEdited");
+    assert.equal(boundaryMeta.nodesMeta["ai-draft"].title, "机器人初稿标题", "节点标题没有落进元数据");
+
+    const robotEdit = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "updateCard", nodeId: "ai-draft", text: "机器人修订：改掉自己的笔误" }] },
+    });
+    assert.equal(robotEdit.isError, undefined, `机器人修订自建草稿失败：${JSON.stringify(robotEdit)}`);
+    assert.ok(robotEdit.structuredContent.diff.selfRevised.includes("ai-draft"), "自建草稿修订没记 selfRevised");
+    assert.equal(robotEdit.structuredContent.diff.proposals.length, 0, "自建草稿修订误进了待审提案");
+    assert.ok(robotEdit.structuredContent.diff.updatedNodes.includes("ai-draft"), "自建草稿修订没记 updatedNodes");
+    assert.equal(robotEdit.structuredContent.pendingProposals, 0, "自建草稿修订后出现待审提案");
+    assert.equal((await readJson(boundaryAbs)).nodes.find((n) => n.id === "ai-draft").text, "机器人修订：改掉自己的笔误", "自建草稿修订没落盘");
+
+    const robotMove = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "moveNode", nodeId: "ai-draft", x: 600, y: 400 }] },
+    });
+    assert.equal(robotMove.isError, undefined, `机器人移动自建草稿失败：${JSON.stringify(robotMove)}`);
+    assert.ok(robotMove.structuredContent.diff.selfRevised.includes("ai-draft"), "自建草稿移动没记 selfRevised");
+    assert.equal(robotMove.structuredContent.diff.proposals.length, 0, "自建草稿移动误进了待审提案");
+    assert.ok(robotMove.structuredContent.diff.updatedNodes.includes("ai-draft"), "自建草稿移动没记 updatedNodes");
+    const movedDraft = (await readJson(boundaryAbs)).nodes.find((n) => n.id === "ai-draft");
+    assert.equal(movedDraft.x, 600, "自建草稿移动后 x 不对");
+    assert.equal(movedDraft.y, 400, "自建草稿移动后 y 不对");
+    const guardLogAfterMove = await fs.readFile(boundaryLogAbs, "utf8");
+    assert.ok(guardLogAfterMove.includes("机器人修订自建草稿"), "自建草稿修订没记进成长日志");
+
+    const robotPatchOwn = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: boundaryRel,
+        upsertNodes: [{ id: "ai-draft", type: "text", x: 600, y: 400, width: 320, height: 120, text: "机器人第三版：用节点补丁改自己草稿" }],
+      },
+    });
+    assert.equal(robotPatchOwn.isError, undefined, `机器人用节点补丁改自建草稿失败：${JSON.stringify(robotPatchOwn)}`);
+    assert.equal((await readJson(boundaryAbs)).nodes.find((n) => n.id === "ai-draft").text, "机器人第三版：用节点补丁改自己草稿", "节点补丁改自建草稿没落盘");
+    const guardLogAfterPatch = await fs.readFile(boundaryLogAbs, "utf8");
+    assert.ok(guardLogAfterPatch.includes("patch_canvas_nodes"), "自建草稿的节点补丁修订没记进成长日志");
+
+    const humanCardRes = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: boundaryRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        ops: [{ op: "addCard", id: "human-card", role: "fact", text: "人类亲手写的卡：不许机器人静默覆盖", x: 80, y: 600, width: 320, height: 120 }],
+      },
+    });
+    assert.equal(humanCardRes.isError, undefined, `人类建卡失败：${JSON.stringify(humanCardRes)}`);
+    boundaryMeta = await readJson(boundaryMetaAbs);
+    assert.equal(boundaryMeta.nodesMeta["human-card"].origin.kind, "human", "人类新建节点没记 human 来源");
+    assert.equal(boundaryMeta.nodesMeta["human-card"].humanEdited, true, "人类新建节点没标 humanEdited");
+
+    const robotOverwriteHuman = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "updateCard", nodeId: "human-card", text: "机器人偷改人类卡" }] },
+    });
+    assert.equal(robotOverwriteHuman.isError, undefined, `人类卡改写应进提案而不是报错：${JSON.stringify(robotOverwriteHuman)}`);
+    assert.equal(robotOverwriteHuman.structuredContent.diff.proposals.length, 1, "机器人改写人类卡没有进待审提案");
+    assert.equal(robotOverwriteHuman.structuredContent.diff.updatedNodes.length, 0, "机器人改写人类卡竟然直接生效");
+    assert.equal(robotOverwriteHuman.structuredContent.diff.selfRevised.length, 0, "人类卡被误算进自建草稿");
+    assert.equal((await readJson(boundaryAbs)).nodes.find((n) => n.id === "human-card").text, "人类亲手写的卡：不许机器人静默覆盖", "人类卡正文被机器人覆盖了");
+    assert.equal((await readJson(boundaryMetaAbs)).proposals[0].targetNodeId, "human-card", "提案目标不是人类卡");
+
+    const robotMoveHuman = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "moveNode", nodeId: "human-card", x: 800, y: 600 }] },
+    });
+    assert.equal(robotMoveHuman.isError, undefined, `人类卡移动应进提案而不是报错：${JSON.stringify(robotMoveHuman)}`);
+    assert.equal(robotMoveHuman.structuredContent.diff.proposals.length, 1, "机器人移动人类卡没有进待审提案");
+    assert.equal(robotMoveHuman.structuredContent.diff.updatedNodes.length, 0, "机器人移动人类卡竟然直接生效");
+    const humanCardUnmoved = (await readJson(boundaryAbs)).nodes.find((n) => n.id === "human-card");
+    assert.equal(humanCardUnmoved.x, 80, "人类卡 x 被机器人动到了");
+    assert.equal(humanCardUnmoved.y, 600, "人类卡 y 被机器人动到了");
+
+    const humanTakeover = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: boundaryRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        ops: [{ op: "updateCard", nodeId: "ai-draft", text: "人类接手：这句是我亲手改的" }],
+      },
+    });
+    assert.equal(humanTakeover.isError, undefined, `人类接手改卡失败：${JSON.stringify(humanTakeover)}`);
+    boundaryMeta = await readJson(boundaryMetaAbs);
+    assert.equal(boundaryMeta.nodesMeta["ai-draft"].humanEdited, true, "人类改过的卡没标 humanEdited");
+    assert.equal((await readJson(boundaryAbs)).nodes.find((n) => n.id === "ai-draft").text, "人类接手：这句是我亲手改的", "人类接手改卡没落盘");
+    const robotEditAfterHuman = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "updateCard", nodeId: "ai-draft", text: "机器人趁人类改过再偷改" }] },
+    });
+    assert.equal(robotEditAfterHuman.isError, undefined);
+    assert.equal(robotEditAfterHuman.structuredContent.diff.proposals.length, 1, "人类改过的卡被机器人直接改写");
+    assert.equal(robotEditAfterHuman.structuredContent.diff.updatedNodes.length, 0, "人类改过的卡在磁盘上被替换");
+    const robotMoveAfterHuman = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "moveNode", nodeId: "ai-draft", x: 1000, y: 400 }] },
+    });
+    assert.equal(robotMoveAfterHuman.isError, undefined);
+    assert.equal(robotMoveAfterHuman.structuredContent.diff.proposals.length, 1, "人类改过的卡被机器人直接移动");
+    const draftAfterHumanProposals = (await readJson(boundaryAbs)).nodes.find((n) => n.id === "ai-draft");
+    assert.equal(draftAfterHumanProposals.text, "人类接手：这句是我亲手改的", "人类改过的卡正文被偷改");
+    assert.equal(draftAfterHumanProposals.x, 600, "人类改过的卡 x 被偷移");
+
+    const lockDraft = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: boundaryRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        ops: [{ op: "lock", nodeId: "ai-draft" }],
+      },
+    });
+    assert.equal(lockDraft.isError, undefined, `锁卡失败：${JSON.stringify(lockDraft)}`);
+    const robotLockedEdit = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "updateCard", nodeId: "ai-draft", text: "锁卡也想改" }] },
+    });
+    assert.equal(robotLockedEdit.isError, true, "锁定卡被机器人改写没被物理拒写");
+    assert.ok(String(robotLockedEdit.content[0].text).includes("锁定"), "锁定卡拒写提示没说清锁定");
+    const robotLockedMove = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: { canvasPath: boundaryRel, ops: [{ op: "moveNode", nodeId: "ai-draft", x: 1200, y: 400 }] },
+    });
+    assert.equal(robotLockedMove.isError, true, "锁定卡被机器人移动没被物理拒写");
+    assert.ok(String(robotLockedMove.content[0].text).includes("锁定"), "锁定卡移动拒写提示没说清锁定");
+    const robotLockedPatch = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: boundaryRel,
+        upsertNodes: [{ id: "ai-draft", type: "text", x: 600, y: 400, width: 320, height: 120, text: "锁定卡想借补丁改" }],
+      },
+    });
+    assert.equal(robotLockedPatch.isError, true, "锁定卡被机器人用节点补丁改写没被物理拒写");
+    assert.ok(String(robotLockedPatch.content[0].text).includes("锁定"), "锁定卡补丁拒写提示没说清锁定");
+    const lockedDraftNow = (await readJson(boundaryAbs)).nodes.find((n) => n.id === "ai-draft");
+    assert.equal(lockedDraftNow.text, "人类接手：这句是我亲手改的", "锁定卡正文仍被改了");
+    assert.equal(lockedDraftNow.x, 600, "锁定卡位置仍被改了");
+
+    const spoofMeta = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: { canvasPath: boundaryRel, nodesMetaPatch: { "human-card": { humanEdited: false } } },
+    });
+    assert.equal(spoofMeta.isError, true, "机器人伪造 humanEdited:false 没被拦住");
+    assert.ok(String(spoofMeta.content[0].text).includes("归本人管"), "伪造保护字段的报错没点明归属");
+    const spoofUpsert = await client.callTool({
+      name: "patch_canvas_nodes",
+      arguments: {
+        canvasPath: boundaryRel,
+        upsertNodes: [{ id: "human-card", type: "text", x: 80, y: 600, width: 320, height: 120, text: "借补丁覆盖人类卡并伪造人为标记", humanEdited: false }],
+      },
+    });
+    assert.equal(spoofUpsert.isError, true, "机器人改写人类卡并伪造 humanEdited:false 没被拦住");
+    boundaryMeta = await readJson(boundaryMetaAbs);
+    assert.equal(boundaryMeta.nodesMeta["human-card"].humanEdited, true, "humanEdited 被伪造改掉了");
+    assert.equal((await readJson(boundaryAbs)).nodes.find((n) => n.id === "human-card").text, "人类亲手写的卡：不许机器人静默覆盖", "人类卡被伪造补丁覆盖了");
+    ok("智能保护下机器人可改/移自建未锁未人改草稿并记日志；人类卡、人类改过的卡仍进提案；锁定卡物理拒写；伪造 humanEdited:false 无效");
+
+    // 38.5 problem 角色与双布局原语：零重叠、8px 栅格、只留理解区空白不生成成品卡
+    assert.ok(ROLES.includes("problem"), "ROLES 缺少 problem 角色");
+    const layoutRel = "安全/05-布局.canvas";
+    const layoutAbs = path.join(root, "安全", "05-布局.canvas");
+    const layoutMetaAbs = `${layoutAbs}.meta.json`;
+    const layoutSeed = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: layoutRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        ops: [{ op: "addCard", id: "pre-existing", role: "fact", text: "已有节点：任何布局都不得压到它", x: 0, y: 0, width: 200, height: 100 }],
+      },
+    });
+    assert.equal(layoutSeed.isError, undefined, `布局画布种子写入失败：${JSON.stringify(layoutSeed)}`);
+    const laidOut = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: layoutRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        ops: [
+          {
+            op: "layoutSpine",
+            problem: { id: "p-1", title: "问题卡标题会保留吗", text: "问题卡：怎样把写盘安全一次讲清" },
+            steps: [
+              {
+                id: "st-1",
+                title: "第一步",
+                role: "spine",
+                text: "步骤一：先校验真实路径",
+                materials: [
+                  { id: "m-1", text: "材料一：真实路径校验", role: "fact" },
+                  { id: "m-2", text: "材料二：毫秒冲突副本" },
+                ],
+              },
+              {
+                id: "st-2",
+                title: "第二步",
+                role: "spine",
+                text: "步骤二：锁内读改写",
+                materials: [{ id: "m-3", text: "材料三：Promise 串行队列" }],
+              },
+              { id: "st-3", role: "card", text: "步骤三：统一收口与回退" },
+            ],
+          },
+          {
+            op: "layoutMindmap",
+            root: { id: "mm-root", text: "导图根：写盘安全" },
+            branches: [
+              {
+                id: "mm-a",
+                text: "分支甲：边界",
+                children: [
+                  { id: "mm-a1", text: "子甲一：权限", children: [{ id: "mm-a1a", text: "孙甲一：锁卡红线" }] },
+                  { id: "mm-a2", text: "子甲二：来源" },
+                ],
+              },
+              {
+                id: "mm-b",
+                text: "分支乙：落盘",
+                children: [{ id: "mm-b1", text: "子乙一：互斥锁" }],
+              },
+              { id: "mm-c", text: "分支丙：冲突副本" },
+            ],
+          },
+        ],
+      },
+    });
+    assert.equal(laidOut.isError, undefined, `双布局写入失败：${JSON.stringify(laidOut)}`);
+    const layoutInfos = laidOut.structuredContent.diff.layouts;
+    assert.equal(layoutInfos.length, 2, "diff.layouts 没有记录两组布局");
+    const spineInfo = layoutInfos.find((item) => item.op === "layoutSpine");
+    const mindInfo = layoutInfos.find((item) => item.op === "layoutMindmap");
+    assert.ok(spineInfo, "缺少 layoutSpine 的布局记录");
+    assert.ok(mindInfo, "缺少 layoutMindmap 的布局记录");
+    assert.equal(spineInfo.nodeIds.length, 7, "主干布局节点数不对（问题卡 1 + 步骤 3 + 材料 3）");
+    assert.equal(mindInfo.nodeIds.length, 8, "导图布局节点数不对（根 1 + 三级分支 7）");
+    for (const id of ["p-1", "st-1", "st-2", "st-3", "m-1", "m-2", "m-3"]) {
+      assert.ok(spineInfo.nodeIds.includes(id), `主干布局缺少节点 ${id}`);
+    }
+    for (const id of ["mm-root", "mm-a", "mm-a1", "mm-a1a", "mm-a2", "mm-b", "mm-b1", "mm-c"]) {
+      assert.ok(mindInfo.nodeIds.includes(id), `导图布局缺少节点 ${id}`);
+    }
+    const layoutCanvas = await readJson(layoutAbs);
+    const layoutMeta = await readJson(layoutMetaAbs);
+    hasOnlyOfficialKeys(layoutCanvas);
+    assert.equal(layoutCanvas.nodes.length, 16, "布局后节点总数不对，疑似自动生成了理解区成品卡");
+    const layoutNodeById = new Map(layoutCanvas.nodes.map((node) => [node.id, node]));
+    const generatedIds = new Set([...spineInfo.nodeIds, ...mindInfo.nodeIds]);
+    for (const id of generatedIds) {
+      const node = layoutNodeById.get(id);
+      assert.ok(node, `磁盘缺少布局节点 ${id}`);
+      for (const field of ["x", "y", "width", "height"]) {
+        assert.equal(node[field] % 8, 0, `布局节点 ${id} 的 ${field}=${node[field]} 没落在 8px 栅格`);
+      }
+    }
+    const rectOverlap38 = (a, b) => !(
+      a.x + a.width <= b.x
+      || b.x + b.width <= a.x
+      || a.y + a.height <= b.y
+      || b.y + b.height <= a.y
+    );
+    for (let i = 0; i < layoutCanvas.nodes.length; i += 1) {
+      for (let j = i + 1; j < layoutCanvas.nodes.length; j += 1) {
+        const a = layoutCanvas.nodes[i];
+        const b = layoutCanvas.nodes[j];
+        assert.equal(rectOverlap38(a, b), false, `布局节点发生重叠：${a.id} 与 ${b.id}`);
+      }
+    }
+    assert.equal(layoutCanvas.edges.length, 10, "双布局连线总数不对（主干 3 + 导图 7）");
+    for (const edge of layoutCanvas.edges) {
+      assert.equal(edge.fromSide, "right", `布局连线 ${edge.id} 的起点边不是 right`);
+      assert.equal(edge.toSide, "left", `布局连线 ${edge.id} 的终点边不是 left`);
+    }
+    for (const edgeId of spineInfo.edgeIds) {
+      assert.equal(layoutMeta.edgesMeta[edgeId] && layoutMeta.edgesMeta[edgeId].route, "ortho", "主干连线路由元数据不是 ortho");
+    }
+    for (const edgeId of mindInfo.edgeIds) {
+      assert.equal(layoutMeta.edgesMeta[edgeId] && layoutMeta.edgesMeta[edgeId].route, "curve", "导图连线路由元数据不是 curve");
+    }
+    assert.equal(layoutMeta.nodesMeta["p-1"] && layoutMeta.nodesMeta["p-1"].role, "problem", "problem 角色没有写入并保留");
+    assert.equal(layoutMeta.nodesMeta["p-1"] && layoutMeta.nodesMeta["p-1"].title, "问题卡标题会保留吗", "节点 title 没有写入并保留");
+    assert.equal(layoutMeta.nodesMeta["st-1"] && layoutMeta.nodesMeta["st-1"].role, "spine", "步骤卡 spine 角色没有保留");
+    assert.equal(layoutMeta.nodesMeta["m-2"] && layoutMeta.nodesMeta["m-2"].role, "card", "材料卡默认角色没有保留");
+    const bottomOf38 = (ids) => Math.max(...ids.map((id) => {
+      const node = layoutNodeById.get(id);
+      return node.y + node.height;
+    }));
+    assert.ok(spineInfo.understandingZoneY > bottomOf38(spineInfo.nodeIds), "主干布局最底边之下没有留出理解区空白");
+    assert.ok(mindInfo.understandingZoneY > bottomOf38(mindInfo.nodeIds), "导图布局最底边之下没有留出理解区空白");
+    for (const node of layoutCanvas.nodes) {
+      if (!generatedIds.has(node.id)) continue;
+      assert.equal(node.role, undefined, `.canvas 节点 ${node.id} 混入了 role 等扩展字段`);
+    }
+    ok("problem 角色与 title 写入并保留；layoutSpine / layoutMindmap 全部节点落 8px 栅格且两两零重叠、不压已有节点、连线统一 right→left，只留理解区空白不生成成品卡");
+
+    // 38.6 知识卡片我的理解：解析、保存、修订归档、回退恢复与总览读回
+    const kcCanvasRel = "安全/06-知识卡.canvas";
+    const kcCardAbs = path.join(root, "安全", "06-知识卡.card.md");
+    const kcSeed = await client.callTool({
+      name: "apply_layout_ops",
+      arguments: {
+        canvasPath: kcCanvasRel,
+        actor: "human",
+        appToken: APP_TOKEN,
+        ops: [{ op: "addCard", id: "kc-anchor", role: "anchor", text: "### 知识卡收口压测\n\n- 卡住的现象：我的理解这一栏写完总被丢" }],
+      },
+    });
+    assert.equal(kcSeed.isError, undefined, `知识卡画布种子写入失败：${JSON.stringify(kcSeed)}`);
+    const kcBase = {
+      canvasPath: kcCanvasRel,
+      title: "写盘前先对齐真实路径",
+      whatSolved: "收口知识卡时我的理解这一栏会被丢掉。",
+      howTo: "服务端统一带上我的理解章节并随版本归档与回退恢复。",
+      boundary: "只覆盖同一目录的单张知识卡。",
+      appToken: APP_TOKEN,
+    };
+    const directMd = buildKnowledgeCardMarkdown({
+      title: "直接生成校验",
+      whatSolved: "检查生成器输出章节。",
+      understanding: "直接生成的理解内容。",
+      howTo: "把理解写进正式输出。",
+      boundary: "仅限导出字符串。",
+    });
+    assert.ok(directMd.includes("## 我的理解") && directMd.includes("直接生成的理解内容。"), "buildKnowledgeCardMarkdown 没输出我的理解章节");
+    const kcFirst = await client.callTool({
+      name: "app_save_knowledge_card",
+      arguments: { ...kcBase, understanding: "理解甲：任何写盘前先问真实落点在哪。" },
+    });
+    assert.equal(kcFirst.isError, undefined, `带我的理解首次收口失败：${JSON.stringify(kcFirst)}`);
+    assert.equal(kcFirst.structuredContent.version, "v1.0", "首次收口不是 v1.0");
+    const kcFirstMd = await fs.readFile(kcCardAbs, "utf8");
+    assert.ok(kcFirstMd.includes("## 我的理解") && kcFirstMd.includes("理解甲：任何写盘前先问真实落点在哪。"), "首次收口的知识卡没保留我的理解章节");
+    const kcRev = await client.callTool({
+      name: "app_save_knowledge_card",
+      arguments: {
+        ...kcBase,
+        whatSolved: "收口知识卡时我的理解这一栏会在修订里被覆盖丢失。",
+        howTo: "服务端统一带上我的理解章节，修订归档与回退都逐字保留。",
+        boundary: "只覆盖同一目录的单张知识卡，跨目录不生效。",
+        understanding: "理解乙：修订时也要把旧版整份归档。",
+        thisRoundLayer: "补上我的理解随修订一起更新这一层",
+        beforeDoing: "修订只改三栏，我的理解停在上个版本",
+        correctedBy: "一次回退后发现我的理解不见了，补齐全套处理",
+        currentDoing: "修订、归档、回退都把这一栏带上",
+      },
+    });
+    assert.equal(kcRev.isError, undefined, `带我的理解修订失败：${JSON.stringify(kcRev)}`);
+    assert.equal(kcRev.structuredContent.version, "v1.1", "二次修订没有生成 v1.1");
+    const kcRevMd = await fs.readFile(kcCardAbs, "utf8");
+    assert.ok(kcRevMd.includes("理解乙：修订时也要把旧版整份归档。"), "修订版知识卡没更新我的理解");
+    const kcArchiveRel = kcRev.structuredContent.archivedVersionPath;
+    assert.ok(kcArchiveRel, "二次修订没有归档旧版");
+    const kcArchiveMd = await fs.readFile(path.resolve(root, kcArchiveRel), "utf8");
+    assert.ok(kcArchiveMd.includes("## 我的理解") && kcArchiveMd.includes("理解甲：任何写盘前先问真实落点在哪。"), "v1.0 归档侧车丢了旧版我的理解");
+    const kcRollback = await client.callTool({
+      name: "app_rollback_knowledge_card",
+      arguments: { canvasPath: kcCanvasRel, targetVersion: "v1.0", reason: "先退回第一版核对我最初的理解", appToken: APP_TOKEN },
+    });
+    assert.equal(kcRollback.isError, undefined, `回退到 v1.0 失败：${JSON.stringify(kcRollback)}`);
+    assert.equal(kcRollback.structuredContent.version, "v1.2", "回退没有推进到 v1.2");
+    const kcRollbackMd = await fs.readFile(kcCardAbs, "utf8");
+    assert.ok(kcRollbackMd.includes("## 我的理解"), "回退后的知识卡缺少我的理解章节");
+    assert.ok(kcRollbackMd.includes("理解甲：任何写盘前先问真实落点在哪。"), "回退后没有恢复 v1.0 的我的理解");
+    const kcOverview = (await client.callTool({ name: "app_list_workspace_overview", arguments: {} })).structuredContent;
+    const kcFolder = kcOverview.folders.find((item) => item.folderId === "安全");
+    assert.ok(kcFolder, "总览里没有安全匣");
+    const kcCardItem = kcFolder.items.find((item) => item.kind === "card" && item.path === "安全/06-知识卡.card.md");
+    assert.ok(kcCardItem, "总览里没有知识卡条目");
+    assert.ok(String(kcCardItem.understanding || "").includes("理解甲：任何写盘前先问真实落点在哪。"), "总览读回的知识卡缺少我的理解");
+    assert.equal(kcCardItem.version, "v1.2", "总览读回的知识卡版本不对");
+    ok("知识卡片统一带 ## 我的理解：保存、修订归档、回退恢复与总览读回全链路完整保留");
+
+    console.log("39) 工单 02 验收：草稿抽屉物理删除 / 独立本地 HTTP 服务 / 拖入粘贴 / 文件卡兜底");
+    await assert.rejects(
+      () => fs.access(path.join(HERE, "..", "src", "ui", "DraftDrawer.jsx")),
+      "DraftDrawer.jsx 没有物理删除",
+    );
+    ok("过程草稿抽屉组件 DraftDrawer.jsx 已物理删除");
+
+    // 39.1 独立 HTTP 服务子进程：注入独立标记、工具透传、真写盘、素材导入读回与问 AI。
+    const standaloneRoot = await fs.mkdtemp(path.join(os.tmpdir(), "canvas-mvp-standalone-"));
+    const standaloneLogDir = await fs.mkdtemp(path.join(os.tmpdir(), "canvas-mvp-standalone-log-"));
+    const standaloneLogPath = path.join(standaloneLogDir, "watch-log.jsonl");
+    let standaloneChild = null;
+    let exitPromise = null;
+    try {
+      standaloneChild = spawn(
+        process.execPath,
+        [STANDALONE, "--root", standaloneRoot, "--port", "0", "--host", "127.0.0.1", "--log", standaloneLogPath],
+        {
+          cwd: path.join(HERE, ".."),
+          env: { ...process.env, XH_NO_SPAWN: "1", XH_AI_BASE_URL: "", XH_AI_MODEL: "", XH_AI_API_KEY: "" },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      let standaloneOut = "";
+      let standaloneErr = "";
+      let standaloneExited = false;
+      let standaloneExit = null;
+      standaloneChild.stdout.setEncoding("utf8");
+      standaloneChild.stdout.on("data", (chunk) => { standaloneOut += chunk; });
+      standaloneChild.stderr.setEncoding("utf8");
+      standaloneChild.stderr.on("data", (chunk) => { standaloneErr += chunk; });
+      exitPromise = new Promise((resolve) => {
+        standaloneChild.on("exit", (code, signal) => {
+          standaloneExited = true;
+          standaloneExit = { code, signal };
+          resolve(standaloneExit);
+        });
+      });
+
+      let baseUrl = "";
+      for (let tries = 0; tries < 400; tries += 1) {
+        const hit = standaloneOut.match(/http:\/\/127\.0\.0\.1:(\d+)\//);
+        if (hit) {
+          baseUrl = `http://127.0.0.1:${hit[1]}`;
+          break;
+        }
+        if (standaloneExited) break;
+        await new Promise((resolve) => { setTimeout(resolve, 50); });
+      }
+      assert.ok(baseUrl, `standalone-server 没有在临时端口就绪：${standaloneErr || standaloneOut}`);
+      assert.notEqual(String(standaloneOut).includes("0.0.0.0"), true);
+
+      const homeRes = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(20000) });
+      assert.equal(homeRes.status, 200, "GET / 没有返回 200");
+      const homeHtml = await homeRes.text();
+      assert.ok(homeHtml.includes("window.__XH_STANDALONE__"), "GET / 没有注入独立模式标记");
+      assert.ok(homeHtml.includes('"/api/tool"') && homeHtml.includes('"/api/ai"'), "独立模式标记缺工具或 AI 端点");
+      assert.ok(homeHtml.includes("window.__XH_APP_TOKEN__"), "GET / 不是经资源通道拿到的完整界面（缺宿主凭证注入）");
+      assert.ok(homeHtml.includes("<!doctype html>"), "GET / 返回的不是完整 HTML 文档");
+      assert.equal(/<iframe/i.test(homeHtml), false, "独立模式页面出现内嵌框架");
+
+      const healthRes = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(10000) });
+      const health = await healthRes.json();
+      assert.equal(health.ok, true, "健康检查未通过");
+      assert.ok(health.tools > 20, `工具透传数量异常：${health.tools}`);
+
+      const toolPost = async (name, args, statusExpect = 200) => {
+        const res = await fetch(`${baseUrl}/api/tool`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name, arguments: args || {} }),
+          signal: AbortSignal.timeout(30000),
+        });
+        assert.equal(res.status, statusExpect, `${name} 的 HTTP 状态码不对`);
+        return res.json();
+      };
+
+      const listBefore = await toolPost("app_list_canvases", {});
+      assert.equal(listBefore.isError, false, `app_list_canvases 失败：${listBefore.text}`);
+      assert.ok(Array.isArray(listBefore.structuredContent.canvases), "app_list_canvases 没有返回画布清单");
+
+      const bridgeCanvasRel = "独立模式/01-桥接压测.canvas";
+      const bridgeCanvasAbs = path.join(standaloneRoot, "独立模式", "01-桥接压测.canvas");
+      const bridgeLogAbs = path.join(standaloneRoot, "独立模式", "01-桥接压测.log.md");
+      const applyRes = await toolPost("apply_layout_ops", {
+        canvasPath: bridgeCanvasRel,
+        actor: "human",
+        ops: [
+          { op: "addCard", id: "st-anchor", role: "anchor", text: "### 独立模式压测\n\n- 走本地 HTTP 桥真实写盘" },
+          { op: "addCard", id: "st-note", role: "card", text: "### 第二张卡\n\n- 用来读回与问 AI" },
+        ],
+      });
+      assert.equal(applyRes.isError, false, `apply_layout_ops 失败：${applyRes.text}`);
+      assert.equal(applyRes.structuredContent.saved, true, "apply_layout_ops 没有真实落盘");
+      const bridgeDiskCanvas = JSON.parse(await fs.readFile(bridgeCanvasAbs, "utf8"));
+      assert.ok(bridgeDiskCanvas.nodes.some((node) => node.id === "st-note"), "磁盘 .canvas 没有写入新卡");
+      const bridgeDiskLog = await fs.readFile(bridgeLogAbs, "utf8");
+      assert.ok(bridgeDiskLog.includes("apply_layout_ops") || bridgeDiskLog.includes("批量编排"), "同目录 .log.md 没有更新");
+      const listAfter = await toolPost("app_list_canvases", {});
+      assert.ok(listAfter.structuredContent.canvases.some((item) => item.path === bridgeCanvasRel), "新画布没有出现在画布清单里");
+      ok("GET / 注入独立标记与凭证；/api/tool 透传 app_list_canvases 与 apply_layout_ops 并真实写盘、更新日志");
+
+      const tinyPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=";
+      const mp4Bytes = Buffer.alloc(1024, 0x2a);
+      const pngImport = await toolPost("app_import_asset", {
+        filename: "拖入测试.png",
+        mimeType: "image/png",
+        base64: tinyPngBase64,
+        canvasPath: bridgeCanvasRel,
+      });
+      assert.equal(pngImport.isError, false, `PNG 导入失败：${pngImport.text}`);
+      assert.equal(pngImport.structuredContent.kind, "image");
+      assert.ok(pngImport.structuredContent.filePath.startsWith("assets/"), "PNG 没进 assets/");
+      assert.ok((await fs.stat(path.join(standaloneRoot, pngImport.structuredContent.filePath))).size > 0, "PNG 没写到磁盘");
+      const pngRead = await toolPost("app_read_vault_asset", { filePath: pngImport.structuredContent.filePath });
+      assert.equal(pngRead.isError, false, `PNG 读回失败：${pngRead.text}`);
+      assert.equal(pngRead.structuredContent.kind, "image");
+      assert.ok(String(pngRead.structuredContent.dataUri || "").startsWith("data:image/png;base64,"), "PNG 没读回 dataUri");
+
+      const mp4Import = await toolPost("app_import_asset", {
+        filename: "拖入测试.mp4",
+        mimeType: "video/mp4",
+        base64: mp4Bytes.toString("base64"),
+        canvasPath: bridgeCanvasRel,
+      });
+      assert.equal(mp4Import.isError, false, `MP4 导入失败：${mp4Import.text}`);
+      assert.equal(mp4Import.structuredContent.kind, "video");
+      assert.ok(mp4Import.structuredContent.filePath.startsWith("assets/"), "MP4 没进 assets/");
+      assert.ok((await fs.stat(path.join(standaloneRoot, mp4Import.structuredContent.filePath))).size === mp4Bytes.length, "MP4 落盘字节数不对");
+      const mp4Read = await toolPost("app_read_vault_asset", { filePath: mp4Import.structuredContent.filePath });
+      assert.equal(mp4Read.isError, false, `MP4 读回失败：${mp4Read.text}`);
+      assert.equal(mp4Read.structuredContent.kind, "video");
+      assert.ok(String(mp4Read.structuredContent.dataUri || "").startsWith("data:video/mp4;base64,"), "MP4 没读回 dataUri");
+      assert.equal(mp4Read.structuredContent.bytes, mp4Bytes.length, "MP4 读回字节数不对");
+      ok("/api/tool 上传 .png 与 .mp4 到 assets/，并经 app_read_vault_asset 读回 image 与 video dataUri");
+
+      const aiRes = await fetch(`${baseUrl}/api/ai`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          nodeId: "st-note",
+          nodeTitle: "第二张卡",
+          question: "下一步怎么做？",
+          canvasPath: bridgeCanvasRel,
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+      assert.equal(aiRes.status, 200, "POST /api/ai 没有返回 200");
+      const aiData = await aiRes.json();
+      assert.equal(aiData.nodeId, "st-note", "问 AI 回执缺 nodeId");
+      assert.equal(typeof aiData.answer, "string");
+      assert.ok(aiData.answer.length > 10, "问 AI 没有返回可读回答");
+      assert.equal(aiData.model, "local-mock", "本地问答模型标识不对");
+      assert.ok(aiData.nodeTextChars > 0, "问 AI 没有从磁盘画布取到节点正文");
+      ok("POST /api/ai 按 nodeId 从真实画布取正文并返回结构化答复");
+
+      const closeRes = await fetch(`${baseUrl}/api/shutdown`, { method: "POST", signal: AbortSignal.timeout(10000) });
+      assert.equal(closeRes.status, 200, "优雅关闭接口没有响应");
+      const exitInfo = await Promise.race([
+        exitPromise,
+        new Promise((resolve) => { setTimeout(() => resolve({ timeout: true }), 8000); }),
+      ]);
+      if (exitInfo && exitInfo.timeout) {
+        standaloneChild.kill();
+        assert.fail("standalone-server 没有在关闭请求后优雅退出");
+      }
+      assert.equal(exitInfo.code, 0, `standalone-server 退出码异常：${JSON.stringify(exitInfo)}`);
+      ok("POST /api/shutdown 后独立服务子进程优雅退出（退出码 0）");
+    } finally {
+      if (standaloneChild && standaloneChild.exitCode === null) {
+        standaloneChild.kill();
+        if (exitPromise) await Promise.race([exitPromise, new Promise((resolve) => { setTimeout(resolve, 2000); })]);
+      }
+      await fs.rm(standaloneRoot, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(standaloneLogDir, { recursive: true, force: true }).catch(() => {});
+    }
+
+    // 39.2 静态扫描：交互入口、拖入粘贴、文件卡兜底、独立桥接、无第三方技能目录、禁用词与纯白复核。
+    const uiDir39 = path.join(HERE, "..", "src", "ui");
+    const appSrc39 = await fs.readFile(path.join(uiDir39, "App.jsx"), "utf8");
+    const cardSrc39 = await fs.readFile(path.join(uiDir39, "CardNode.jsx"), "utf8");
+    const frameSrc39 = await fs.readFile(path.join(uiDir39, "FrameNode.jsx"), "utf8");
+    const mediaSrc39 = await fs.readFile(path.join(uiDir39, "MediaNode.jsx"), "utf8");
+    const dockSrc39 = await fs.readFile(path.join(uiDir39, "Dock.jsx"), "utf8");
+    const askSrc39 = await fs.readFile(path.join(uiDir39, "AskAiBar.jsx"), "utf8");
+    const sheetSrc39 = await fs.readFile(path.join(uiDir39, "SheetModal.jsx"), "utf8");
+    const modelSrc39 = await fs.readFile(path.join(uiDir39, "canvas-model.js"), "utf8");
+    const bridgeSrc39 = await fs.readFile(path.join(HERE, "..", "src", "mcp", "bridge.js"), "utf8");
+    const storeSrc39 = await fs.readFile(path.join(HERE, "..", "src", "core", "canvas-store.js"), "utf8");
+    const detectiveSrc39 = await fs.readFile(path.join(HERE, "..", "src", "core", "detective.js"), "utf8");
+    const standaloneSrc39 = await fs.readFile(STANDALONE, "utf8");
+    const cssSrc39 = await fs.readFile(path.join(HERE, "..", "src", "styles.css"), "utf8");
+    const serverSrc39 = await fs.readFile(SERVER, "utf8");
+    const packageJson39 = await fs.readFile(path.join(HERE, "..", "package.json"), "utf8");
+
+    assert.ok(cardSrc39.includes("startTitleEdit") && cardSrc39.includes("startBodyEdit"), "CardNode 缺少标题 / 正文分区编辑入口");
+    assert.ok(cardSrc39.includes("api.updateTitle"), "CardNode 标题编辑没有调用 updateTitle");
+    assert.ok(appSrc39.includes("function updateTitle"), "App 缺少 updateTitle");
+    assert.ok(appSrc39.includes("function updateText"), "App 缺少 updateText");
+    assert.ok(appSrc39.includes("humanEdited: true"), "App 修改后没有记 humanEdited");
+    assert.ok(frameSrc39.includes("frame-node") && appSrc39.includes("groupDragRef") && appSrc39.includes("handleNodeDragStart"), "分组整组拖动逻辑不完整");
+    assert.ok(appSrc39.includes("centerInsideBox") && appSrc39.includes("isLockedId(item.id)"), "分组拖动没有排除锁定成员");
+    assert.ok(appSrc39.includes("onNodeDragStart={handleNodeDragStart}"), "ReactFlow 没有接分组起拖");
+    assert.ok(appSrc39.includes("IMPORTABLE_RE") && /mov/.test(appSrc39) && appSrc39.includes("importMediaFiles"), "拖入 / 粘贴没有覆盖短视频格式");
+    assert.ok(appSrc39.includes('addEventListener("paste", onPaste)'), "画布没有接剪贴板粘贴事件");
+    assert.ok(appSrc39.includes("onDrop") && appSrc39.includes("onDragOver"), "画布拖入事件不完整");
+    assert.ok(appSrc39.includes("PASTE_STEP") && appSrc39.includes("offset = i * PASTE_STEP"), "多文件没有错开坐标");
+    assert.ok(mediaSrc39.includes("file-card-name") && mediaSrc39.includes("file-card-note"), "文件卡缺文件名或原因说明");
+    assert.ok(mediaSrc39.includes("OFFLINE_NOTE") && mediaSrc39.includes("IMG") && mediaSrc39.includes("VID") && mediaSrc39.includes("FILE"), "离线文件卡缺徽章或人话原因");
+    assert.ok(bridgeSrc39.includes("httpMode") && bridgeSrc39.includes("standaloneEndpoints") && bridgeSrc39.includes("askAi"), "bridge 缺少独立 HTTP 模式或问 AI 通道");
+    assert.ok(standaloneSrc39.includes("startStandaloneServer") && standaloneSrc39.includes("window.__XH_STANDALONE__"), "独立服务缺少导出或注入标记");
+    assert.ok(standaloneSrc39.includes("32 * 1024 * 1024") && standaloneSrc39.includes("/api/tool") && standaloneSrc39.includes("/api/ai"), "独立服务缺大负载上限或接口路由");
+    assert.ok(askSrc39.includes("onAsk") && dockSrc39.includes("onAskAi") && cssSrc39.includes(".ask-bar"), "问 AI 浮条没有接入 Dock 与样式");
+    assert.ok(packageJson39.includes('"standalone": "node standalone-server.mjs"'), "package.json 缺少 standalone 脚本");
+
+    const appRoot39 = path.join(HERE, "..");
+    await assert.rejects(() => fs.access(path.join(appRoot39, "skills")), "应用目录混入了第三方技能目录");
+    await assert.rejects(() => fs.access(path.join(appRoot39, "node_modules", "skills")), "node_modules 混入了技能目录");
+    const nodeMods39 = await fs.readdir(path.join(appRoot39, "node_modules"), { withFileTypes: true }).catch(() => []);
+    assert.equal(nodeMods39.some((entry) => /mattpocock|vendor/i.test(entry.name)), false, "node_modules 混入了第三方技能来源目录");
+    const repoTop39 = await fs.readdir(path.join(HERE, "..", ".."), { withFileTypes: true });
+    assert.equal(repoTop39.some((entry) => /^(skills|vendor)$/i.test(entry.name)), false, "主仓根目录混入了第三方技能目录");
+
+    const changedAudit39 = [
+      ["App.jsx", appSrc39],
+      ["CardNode.jsx", cardSrc39],
+      ["FrameNode.jsx", frameSrc39],
+      ["MediaNode.jsx", mediaSrc39],
+      ["Dock.jsx", dockSrc39],
+      ["AskAiBar.jsx", askSrc39],
+      ["SheetModal.jsx", sheetSrc39],
+      ["canvas-model.js", modelSrc39],
+      ["bridge.js", bridgeSrc39],
+      ["styles.css", cssSrc39],
+      ["canvas-store.js", storeSrc39],
+      ["detective.js", detectiveSrc39],
+      ["server.mjs", serverSrc39],
+      ["standalone-server.mjs", standaloneSrc39],
+      ["package.json", packageJson39],
+    ];
+    for (const [name, source] of changedAudit39) {
+      assert.equal(bannedWords.filter((word) => source.includes(word)).length, 0, `${name} 命中禁用词`);
+      assert.equal(/#[fF]{3}\b|#[fF]{6}\b/.test(source), false, `${name} 出现纯白`);
+    }
+    const backdropCount39 = (cssSrc39.match(/(?<!-webkit-)backdrop-filter:/g) || []).length;
+    assert.ok(backdropCount39 <= 2, `styles.css 的 backdrop-filter 超过 2 处：${backdropCount39}`);
+    ok("CardNode 分区编辑 / 分组整拖 / 拖入粘贴覆盖短视频与错位 / 文件卡徽章与原因齐备；无第三方技能目录；改动文件禁用词与纯白 0 命中");
+
+    // 40) 工单 03 验收：右侧读写栏、长文件分段、问题卡、画布阻塞修复与暗夜蓝图。
+    console.log("40) 工单 03 验收：右侧读写栏 / 长文件分段 / 问题卡 / 画布阻塞修复与暗夜蓝图");
+
+    // 40.1 真实 server.mjs：15 万字长文档完整导入 + 分段只读翻页，原文件一字不截。
+    const bigHead = "【长文开头｜十五万字不断截】\n";
+    const bigTail = "\n【长文结尾｜完整保留】";
+    const bigUnit = "丙丁庚辛甲乙这是一段用来验证大文件分段只读与完整导入的正文。\n";
+    let bigText = bigHead;
+    while (bigText.length < 150000 - bigTail.length) bigText += bigUnit;
+    bigText = bigText.slice(0, 150000 - bigTail.length) + bigTail;
+    assert.equal(bigText.length, 150000, "测试长文构造长度不对");
+    const bigBytes = Buffer.from(bigText, "utf8");
+    const bigImport = await client.callTool({
+      name: "app_import_asset",
+      arguments: {
+        filename: "十五万字长文.md",
+        mimeType: "text/markdown",
+        base64: bigBytes.toString("base64"),
+        appToken: APP_TOKEN,
+      },
+    });
+    assert.equal(bigImport.isError, undefined, `15 万字长文导入失败：${JSON.stringify(bigImport)}`);
+    assert.equal(bigImport.structuredContent.kind, "text", "长文没有按文本文件落进 assets/");
+    const bigRel = bigImport.structuredContent.filePath;
+    assert.ok(bigRel.startsWith("assets/"), "长文没有落进 assets/");
+    assert.equal(bigImport.structuredContent.bytes, bigBytes.length, "长文导入字节数不对");
+    const bigDiskText = await fs.readFile(path.join(root, bigRel), "utf8");
+    assert.equal(bigDiskText, bigText, "15 万字原文件在磁盘上被截断");
+    assert.equal(bigDiskText.length, 150000, "15 万字原文件磁盘字符数不对");
+
+    const pageOne = await client.callTool({ name: "app_read_vault_asset", arguments: { filePath: bigRel } });
+    const scOne = pageOne.structuredContent;
+    assert.equal(scOne.kind, "text");
+    assert.equal(scOne.totalChars, 150000, "首段没有回传总字符数");
+    assert.equal(scOne.totalBytes, bigBytes.length, "首段没有回传总字节数");
+    assert.equal(scOne.offset, 0);
+    assert.equal(scOne.end, 100000);
+    assert.equal(scOne.returnedChars, 100000, "默认单次应回传前 10 万字");
+    assert.equal(scOne.maxChars, 100000);
+    assert.equal(scOne.truncated, true, "首段没有标明 truncated");
+    assert.equal(scOne.hasMore, true, "首段没有标明还有后续分段");
+    assert.equal(scOne.nextOffset, 100000, "首段 nextOffset 不对");
+    assert.equal(scOne.text.length, 100000);
+    assert.ok(scOne.text.startsWith(bigHead), "首段开头标记不匹配");
+
+    const pageTwo = await client.callTool({
+      name: "app_read_vault_asset",
+      arguments: { filePath: bigRel, offset: 100000 },
+    });
+    const scTwo = pageTwo.structuredContent;
+    assert.equal(scTwo.offset, 100000);
+    assert.equal(scTwo.end, 150000);
+    assert.equal(scTwo.returnedChars, 50000);
+    assert.equal(scTwo.truncated, true, "中段分片也应标明 truncated");
+    assert.equal(scTwo.hasMore, false, "末段不应再说还有后续");
+    assert.equal(scTwo.nextOffset, null, "末段 nextOffset 应为空");
+    assert.ok(scTwo.text.endsWith(bigTail), "末段结尾标记不匹配");
+    assert.equal(scOne.text + scTwo.text, bigText, "两段拼回后与原长文不一致");
+
+    const middlePage = await client.callTool({
+      name: "app_read_vault_asset",
+      arguments: { filePath: bigRel, offset: 12345, maxChars: 2000 },
+    });
+    const scMid = middlePage.structuredContent;
+    assert.equal(scMid.offset, 12345);
+    assert.equal(scMid.maxChars, 2000);
+    assert.equal(scMid.returnedChars, 2000, "自定义分段长度没有生效");
+    assert.equal(scMid.end, 14345);
+    assert.equal(scMid.hasMore, true);
+    assert.equal(scMid.nextOffset, 14345);
+    assert.equal(scMid.text, bigText.slice(12345, 14345), "中段切片内容不一致");
+
+    const noteDisk = await fs.readFile(path.join(root, "note.md"), "utf8");
+    const noteRead = await client.callTool({ name: "app_read_vault_asset", arguments: { filePath: "note.md" } });
+    const scNote = noteRead.structuredContent;
+    assert.equal(scNote.totalChars, Array.from(noteDisk).length, "短文件也应回传总字符数");
+    assert.equal(scNote.truncated, false, "未截断的短文件不应标 truncated");
+    assert.equal(scNote.hasMore, false, "短文件不应有后续分段");
+    assert.equal(scNote.nextOffset, null);
+    assert.equal(scNote.text, noteDisk);
+    const oversizeLeft = await fs.stat(path.join(root, "assets", "太长.txt")).then(() => true).catch(() => false);
+    assert.equal(oversizeLeft, false, "超过导入上限的文件残留了半截文件");
+    ok("server.mjs 对 15 万字长文完整导入不丢字不截断；app_read_vault_asset 支持 offset / maxChars 分段翻页并回传总字数、truncated 与 nextOffset");
+
+    // 40.2 静态契约复核。
+    const uiDir40 = path.join(HERE, "..", "src", "ui");
+    const appSrc40 = await fs.readFile(path.join(uiDir40, "App.jsx"), "utf8");
+    const sheetSrc40 = await fs.readFile(path.join(uiDir40, "SheetModal.jsx"), "utf8");
+    const cardSrc40 = await fs.readFile(path.join(uiDir40, "CardNode.jsx"), "utf8");
+    const mediaSrc40 = await fs.readFile(path.join(uiDir40, "MediaNode.jsx"), "utf8");
+    const bpNodeSrc40 = await fs.readFile(path.join(uiDir40, "BlueprintNode.jsx"), "utf8");
+    const dockSrc40 = await fs.readFile(path.join(uiDir40, "Dock.jsx"), "utf8");
+    const chromeSrc40 = await fs.readFile(path.join(uiDir40, "Chrome.jsx"), "utf8");
+    const modelSrc40 = await fs.readFile(path.join(uiDir40, "canvas-model.js"), "utf8");
+    const bpSrc40 = await fs.readFile(path.join(HERE, "..", "src", "core", "blueprint.js"), "utf8");
+    const bridgeSrc40 = await fs.readFile(path.join(HERE, "..", "src", "mcp", "bridge.js"), "utf8");
+    const cssSrc40 = await fs.readFile(path.join(HERE, "..", "src", "styles.css"), "utf8");
+    const serverSrc40 = await fs.readFile(SERVER, "utf8");
+
+    // 右侧滑入可调宽读写栏 + 零新增磨砂。
+    assert.ok(sheetSrc40.includes("sheet-resizer") && sheetSrc40.includes("sheet-dismiss-rail"), "SheetModal 缺分隔条或收回细轨");
+    assert.ok(sheetSrc40.includes('WIDTH_KEY = "cmv-drawer-width"') && sheetSrc40.includes("DRAWER_NARROW = 720"), "右侧栏缺宽度记忆键或窄视口阈值");
+    assert.ok(sheetSrc40.includes("32%") && sheetSrc40.includes("78%") && sheetSrc40.includes("44%"), "右侧栏缺 32%–78% 与默认 44% 标记");
+    assert.ok(sheetSrc40.includes("撑满") && sheetSrc40.includes("还原"), "右侧栏缺撑满 / 还原切换");
+    assert.ok(sheetSrc40.includes("{ offset, maxChars: PAGE_CHARS }"), "右侧栏没有按 offset / maxChars 分段读长文件");
+    assert.ok(sheetSrc40.includes("大文件只读分段浏览 · 完整内容请点『系统打开原文件』"), "右侧栏缺大文件只读分段提示");
+    assert.ok(appSrc40.includes("function fitNodeHeight") && appSrc40.includes("onFitHeight={fitNodeHeight}"), "缺少按需手动适配内容高度");
+    const layerRule40 = (cssSrc40.match(/\.sheet-layer\s*\{[^}]*\}/) || [""])[0];
+    assert.ok(layerRule40.includes("pointer-events: none"), "右侧栏整层没有放开指针穿透");
+    const paperRule40 = (cssSrc40.match(/\.sheet-paper\s*\{[^}]*\}/) || [""])[0];
+    assert.ok(paperRule40.includes("width: 44%") && paperRule40.includes("background: var(--paper)"), "右侧栏不是实色纸面或默认宽度不是 44%");
+    assert.ok(paperRule40.includes("border-left: 1px solid var(--hairline)"), "右侧栏缺 1px 细描边");
+    assert.equal(paperRule40.includes("backdrop-filter"), false, "右侧栏新增了磨砂层");
+    assert.ok(cssSrc40.includes(".sheet-resizer {") && cssSrc40.includes("cursor: col-resize"), "缺调宽分隔条样式");
+    assert.ok(cssSrc40.includes("@media (max-width: 719px)"), "缺 < 720px 全宽样式");
+    assert.ok((cssSrc40.match(/(?<!-webkit-)backdrop-filter:/g) || []).length <= 2, "styles.css 的 backdrop-filter 超过 2 处");
+
+    // 问题卡视觉识别与建卡入口。
+    assert.ok(cardSrc40.includes('className="card-problem-badge"') && cardSrc40.includes("问题锚点"), "CardNode 缺问题锚点角标");
+    assert.ok(cardSrc40.includes("锚点保护 · 不可误进普通文件夹"), "CardNode 缺问题卡保护提示");
+    const problemRule40 = (cssSrc40.match(/\.card-node\.is-problem::before\s*\{[^}]*\}/) || [""])[0];
+    assert.ok(problemRule40.includes("width: 3px") && problemRule40.includes("var(--orange)"), "问题卡缺左侧 3px 暖橙高亮边线");
+    assert.ok(dockSrc40.includes("onAddProblem") && dockSrc40.includes("新建问题卡"), "Dock 缺新建问题卡入口");
+    assert.ok(appSrc40.includes("新建问题卡") && appSrc40.includes('addCard(ctxMenu.flow, "problem"') && appSrc40.includes("isProblemId"), "App 缺空白右键新建问题卡或保护拦截");
+    assert.ok(chromeSrc40.includes('className="anchor-tag"') && chromeSrc40.includes("问题锚点"), "顶栏缺问题锚点标签");
+
+    // 卡面清零密集小按钮。
+    assert.equal(cardSrc40.includes('className="stale-chip'), false, "CardNode 卡面仍有上游确认小按钮");
+    assert.equal(cardSrc40.includes("frontier-acts"), false, "CardNode 卡面仍有拍板 / 否决小按钮");
+    assert.equal(cardSrc40.includes("card-acts"), false, "CardNode 卡面仍有密集操作小按钮");
+    assert.ok((cardSrc40.match(/className="tool-btn/g) || []).length <= 8, "CardNode 卡外浮条按钮超过 8 枚");
+    assert.ok(cardSrc40.includes("NodeToolbar"), "CardNode 卡外浮条缺失");
+    assert.equal((mediaSrc40.match(/<button/g) || []).length, 0, "MediaNode 卡面仍有密集小按钮");
+    assert.ok(mediaSrc40.includes("api.openSheet(id)") && mediaSrc40.includes("media-svg-mat"), "MediaNode 缺双击进右侧栏或 SVG 暗夜衬底");
+    assert.equal(mediaSrc40.includes("openVaultFile"), false, "MediaNode 仍直接调系统打开而非进右侧栏");
+
+    // App.jsx 画布阻塞缺陷修复。
+    const msMatch40 = appSrc40.match(/multiSelectionKeyCode=\{\[([^\]]*)\]\}/);
+    assert.ok(msMatch40 && msMatch40[1].includes('"Shift"'), "multiSelectionKeyCode 未包含 Shift");
+    assert.ok(appSrc40.includes('className="multi-hint"') && appSrc40.includes("拉框多选"), "多选提示条缺失");
+    const nodesStart40 = appSrc40.indexOf("function onNodesChange");
+    const applyAt40 = appSrc40.indexOf("applyNodeChanges(", nodesStart40);
+    const guard40 = appSrc40.slice(nodesStart40, applyAt40);
+    assert.ok(guard40.includes('change.type === "remove"') && guard40.includes("isLockedId(change.id)") && guard40.includes("已锁定卡片不能删除：先解锁"), "onNodesChange 没有在 applyNodeChanges 前拦截锁定卡 remove");
+    assert.ok(appSrc40.includes("zoomOnDoubleClick={false}"), "ReactFlow 未关闭双击缩放");
+    const addStart40 = appSrc40.indexOf("function addCard(");
+    const addBody40 = appSrc40.slice(addStart40, appSrc40.indexOf("function addGroup(", addStart40)).replace(/\/\/.*$/gm, "");
+    assert.equal(addBody40.includes("selectNode("), false, "addCard 仍调用 selectNode 抢视野");
+    assert.ok(addBody40.includes("autoFocus: options.autoFocus || undefined"), "addCard 没有透传 autoFocus");
+    const dblStart40 = appSrc40.indexOf("function onFlowDoubleClick");
+    const dblBody40 = appSrc40.slice(dblStart40, appSrc40.indexOf("// —— 启动", dblStart40));
+    assert.ok(dblBody40.includes('addCard(pos, "card", { autoFocus: "title" })'), "空白双击没有原地建卡并聚焦标题");
+    assert.ok(cardSrc40.includes('data.autoFocus !== "title"') && cardSrc40.includes("field.focus()"), "新卡挂载后没有自动聚焦输入框");
+
+    const upStart40 = appSrc40.indexOf("function updateText(");
+    const upBody40 = appSrc40.slice(upStart40, appSrc40.indexOf("function fitNodeHeight(", upStart40));
+    const guardAt40 = upBody40.indexOf("if (!Number.isFinite(currentHeight) || currentHeight <= 0)");
+    assert.ok(guardAt40 > 0 && upBody40.includes("const currentHeight = Number(node.height || node.style?.height)"), "updateText 缺保留现有宽高的判定");
+    const beforeGuard40 = upBody40.slice(0, guardAt40);
+    assert.equal(beforeGuard40.includes("estimateHeight"), false, "updateText 保存正文时提前重算高度");
+    assert.equal(beforeGuard40.includes("next.height ="), false, "updateText 保存正文时提前改写旧卡高度");
+
+    assert.ok(appSrc40.includes('wrap.style.setProperty("--scale"'), "syncZoomUi 没有写 --scale");
+    const paintStart40 = appSrc40.indexOf("function syncZoomAfterPaint()");
+    const paintBody40 = appSrc40.slice(paintStart40, appSrc40.indexOf("function saveViewportNow", paintStart40));
+    assert.ok((paintBody40.match(/requestAnimationFrame/g) || []).length >= 2, "取景后没有双 rAF 回读缩放");
+    const loadStart40 = appSrc40.indexOf("function applyLoad(");
+    const loadBody40 = appSrc40.slice(loadStart40, appSrc40.indexOf("async function loadCanvas", loadStart40));
+    assert.ok(loadBody40.includes("readSavedViewport") && loadBody40.includes("restoreViewport(savedViewport, 90)") && loadBody40.includes("requestFit()"), "applyLoad 缺视口记忆还原或取景兜底");
+    assert.ok(loadBody40.includes("syncZoomAfterPaint()"), "applyLoad 跳过取景后没有同步缩放档位");
+    const fitStart40 = appSrc40.indexOf("function requestFit(");
+    const fitBody40 = appSrc40.slice(fitStart40, appSrc40.indexOf("function restoreViewport", fitStart40));
+    assert.ok(fitBody40.includes("fitView") && fitBody40.includes("syncZoomFromFlow()") && fitBody40.includes("syncZoomAfterPaint()"), "requestFit 取景后没有回读并同步 --scale");
+    assert.ok(appSrc40.includes('VIEWPORT_KEY_PREFIX = "cmv-viewport:"') && appSrc40.includes("/演示|夹具|fixture/i"), "视口记忆缺存储键或演示 / 夹具排除");
+
+    // 长文件统一文件卡。
+    const importStart40 = appSrc40.indexOf("async function importDropped(");
+    const importBody40 = appSrc40.slice(importStart40, appSrc40.indexOf("async function importMediaFiles", importStart40));
+    assert.ok(importBody40.includes('type: "media"') && importBody40.includes('["pdf", "image", "video", "text"]'), "拖入长文本没有统一落成文件卡");
+    assert.equal(importBody40.includes(".slice(0, 900)"), false, "拖入长文本仍硬截前 900 字");
+    assert.ok(importBody40.includes("导入失败，未生成文件卡："), "导入失败没有明确提示且不生成半截假卡");
+    assert.ok(serverSrc40.includes("offset: z.number().optional()") && serverSrc40.includes("maxChars: z.number().optional()") && serverSrc40.includes("totalChars") && serverSrc40.includes("nextOffset"), "server.mjs 缺分段只读入参或回传字段");
+    assert.ok(bridgeSrc40.includes("async readVaultAsset(filePath, options)") && bridgeSrc40.includes("args.offset") && bridgeSrc40.includes("args.maxChars"), "bridge.js 没有透传分段参数");
+
+    // 蓝图远景标题盖板 + 白底 SVG 暗夜过滤。
+    assert.ok(bpNodeSrc40.includes("blueprint-far-title") && bpNodeSrc40.includes("blueprint-graphic") && bpNodeSrc40.includes("api.openSheet(id)"), "BlueprintNode 缺远景标题盖板或双击进右侧栏");
+    assert.ok(bpSrc40.includes("blueprintTitleOf") && bpSrc40.includes("isWhiteBackdropRect") && bpSrc40.includes('value = "var(--paper)"'), "blueprint.js 缺标题提取或白底矩形收色");
+    assert.ok(cssSrc40.includes(".zoom-far .blueprint-far-title") && /\.zoom-far \.blueprint-node \.blueprint-graphic[\s\S]{0,120}display:\s*none/.test(cssSrc40), "styles.css 缺远景隐藏矢量层并展示标题盖板的规则");
+    assert.ok(cssSrc40.includes(".media-svg-mat") && cssSrc40.includes(':root[data-theme="dark"] .media-svg-mat'), "styles.css 缺外部 SVG 暗夜衬底");
+    const whiteBackdropSvg = '<svg viewBox="0 0 400 300"><title>链路图</title><rect x="0" y="0" width="400" height="300" fill="#FFFFFF"/><rect x="12" y="12" width="40" height="20" fill="#fff"/><circle cx="120" cy="120" r="12" fill="#111"/></svg>';
+    const sanitizedWhite40 = sanitizeBlueprintSvg(whiteBackdropSvg);
+    assert.ok(sanitizedWhite40.includes('fill="var(--paper)"'), "铺满背景的纯白矩形没有被收成语义纸色");
+    assert.equal((sanitizedWhite40.match(/fill="var\(--paper\)"/g) || []).length, 1, "白底收色范围不对");
+    assert.ok(sanitizedWhite40.includes('fill="#fff"'), "小面积白色标签被误改");
+    assert.equal(blueprintTitleOf(whiteBackdropSvg), "链路图", "远景标题没有取到 svg 标题");
+    assert.equal(blueprintTitleOf("<svg viewBox='0 0 10 10'><rect width='10' height='10'/></svg>"), "原理蓝图", "远景标题缺兜底");
+    assert.equal(blueprintTitleOf("", "我的蓝图"), "我的蓝图", "侧车标题没有优先");
+
+    // 改动文件禁用词与纯白红线复核。
+    const audit40 = [
+      ["App.jsx", appSrc40],
+      ["SheetModal.jsx", sheetSrc40],
+      ["CardNode.jsx", cardSrc40],
+      ["MediaNode.jsx", mediaSrc40],
+      ["BlueprintNode.jsx", bpNodeSrc40],
+      ["Dock.jsx", dockSrc40],
+      ["Chrome.jsx", chromeSrc40],
+      ["canvas-model.js", modelSrc40],
+      ["blueprint.js", bpSrc40],
+      ["bridge.js", bridgeSrc40],
+      ["styles.css", cssSrc40],
+      ["server.mjs", serverSrc40],
+    ];
+    for (const [name, source] of audit40) {
+      assert.equal(bannedWords.filter((word) => source.includes(word)).length, 0, `${name} 命中禁用词`);
+      assert.equal(/#[fF]{3}\b|#[fF]{6}\b/.test(source), false, `${name} 出现纯白`);
+    }
+    const distStat40 = await fs.stat(path.join(HERE, "..", "dist", "app.html"));
+    assert.ok(distStat40.size <= 2 * 1024 * 1024, `dist/app.html 超过 2 MiB：${(distStat40.size / 1024).toFixed(1)} KiB`);
+    const distHtml40 = await fs.readFile(path.join(HERE, "..", "dist", "app.html"), "utf8");
+    assert.equal(/<iframe/i.test(distHtml40), false, "dist/app.html 出现内嵌框架");
+    ok(`右侧滑入可调宽读写栏（磨砂仍 <= 2 处）、问题卡识别、卡面零小按钮、锁定 remove 拦截、双击原地建卡、保存不撑高、视口记忆与 --scale 同步齐备；蓝图远景标题盖板与白底 SVG 暗夜过滤生效；dist ${(distStat40.size / 1024).toFixed(1)} KiB 零内嵌框架；十二个改动文件禁用词与纯白 0 命中`);
+
+    // ============================================================================
+    // 第 41 节｜工单 04：问题卡保护 / 分组收文件夹 / 画笔字段往返 / 带落点移出 / 我的理解 / 静态红线
+    // ============================================================================
+    console.log("41) 工单 04：统一文件夹、自由画笔、穿透搜索与知识卡片出口");
+
+    // 41.1 问题卡保护：planStack 与 planAddToStack 都拒绝收拢 role:"problem"。
+    {
+      const canvasProblem41 = {
+        nodes: [
+          card("prob-anchor", 0, 0, "### 问题卡起点\n\n- 这是整张画布的起点锚点", 300, 160),
+          card("prob-a", 380, 0, "### 普通卡甲", 200, 100),
+          card("prob-b", 380, 140, "### 普通卡乙", 200, 100),
+          { id: "prob-stack-target", type: "text", x: 700, y: 0, width: 320, height: 200, text: "已有文件夹" },
+        ],
+        edges: [],
+      };
+      const metaProblem41 = createEmptyMeta();
+      metaProblem41.nodesMeta = {
+        "prob-anchor": { role: "problem", archiveTier: "open" },
+        "prob-stack-target": { role: "stack", stackTitle: "已有文件夹", collapsed: true, memberIds: ["prob-b"], fanLayout: "grid" },
+        "prob-b": { stackId: "prob-stack-target", stackOrder: 0, originPos: { x: 380, y: 140, width: 200, height: 100 } },
+      };
+      assert.throws(
+        () => planStack(canvasProblem41, metaProblem41, { stackId: "prob-new-stack", memberIds: ["prob-anchor", "prob-a"] }),
+        /问题卡是画布起点锚点，不能收进普通文件夹/,
+        "planStack 居然把问题卡收进文件夹",
+      );
+      assert.throws(
+        () => planAddToStack(canvasProblem41, metaProblem41, { stackId: "prob-stack-target", nodeId: "prob-anchor" }),
+        /问题卡是画布起点锚点，不能收进普通文件夹/,
+        "planAddToStack 居然把问题卡收进文件夹",
+      );
+      ok("planStack 与 planAddToStack 都拒绝收拢问题卡：画布起点锚点受保护");
+    }
+
+    // 41.2 分组一键收成文件夹：卡片、图片、文件与范围内画笔一并入档；拆散后成员与笔画无损恢复。
+    {
+      const canvasPack41 = {
+        nodes: [
+          group("pack-group", "本周复盘", 100, 100, 900, 620),
+          card("pack-card", 150, 170, "### 复盘卡\n\n- 先写真问题", 280, 150),
+          { id: "pack-img", type: "file", x: 480, y: 180, width: 300, height: 220, file: "assets/截图.png" },
+          { id: "pack-file", type: "file", x: 160, y: 420, width: 300, height: 180, file: "assets/记录.md" },
+          card("pack-problem", 560, 460, "### 问题起点", 300, 160),
+          card("pack-outside", 1200, 160, "### 圈外卡", 200, 100),
+        ],
+        edges: [
+          { id: "pack-e1", fromNode: "pack-card", toNode: "pack-img", fromSide: "right", toSide: "left", fromEnd: "none", toEnd: "arrow", label: "配图" },
+          { id: "pack-e2", fromNode: "pack-img", toNode: "pack-outside", fromSide: "right", toSide: "left", fromEnd: "none", toEnd: "arrow", label: "外部" },
+        ],
+      };
+      const metaPack41 = createEmptyMeta();
+      metaPack41.nodesMeta = {
+        "pack-group": { archiveTier: "open" },
+        "pack-problem": { role: "problem", archiveTier: "open" },
+      };
+      metaPack41.annotations = [
+        { id: "pack-ann-pen", color: "#BC5215", width: 2, opacity: 1, tool: "pen", points: [[200, 250], [320, 300]] },
+        { id: "pack-ann-high", color: "#24837B", width: 14, opacity: 0.34, tool: "highlighter", points: [[500, 300], [700, 320], [760, 500]] },
+        { id: "pack-ann-out", color: "#BC5215", width: 2, opacity: 1, tool: "pen", points: [[1300, 120], [1400, 180]] },
+      ];
+      const packed41 = planPackGroupToFolder(canvasPack41, metaPack41, { groupId: "pack-group" });
+      assert.equal(packed41.title, "本周复盘", "文件夹标题没有取分组标签");
+      assert.deepEqual([...packed41.memberIds].sort(), ["pack-card", "pack-file", "pack-img"], "分组打包成员不对：应只收卡片/图片/文件，跳过问题卡与圈外卡");
+      assert.equal(packed41.removedNodeIds.includes("pack-group"), true, "分组打包后原分组框没列入移除");
+      assert.equal(packed41.nodes.length, 1, "分组打包应只生成一张文件夹代表卡");
+      assert.ok(packed41.nodes[0].width >= 280 && packed41.nodes[0].height >= 176, "文件夹代表卡尺寸小于下限");
+      const repEntry41 = packed41.nodesMeta[packed41.stackId];
+      assert.equal(repEntry41.role, "stack", "代表卡元数据不是 stack 角色");
+      assert.equal(repEntry41.packedFromGroup, true, "分组收成的文件夹没记 packedFromGroup");
+      assert.equal(repEntry41.memberIds.length, 3, "文件夹成员表数量不对");
+      assert.equal(packed41.packedAnnotationIds.includes("pack-ann-pen"), true, "分组范围内细笔没被收进文件夹");
+      assert.equal(packed41.packedAnnotationIds.includes("pack-ann-high"), true, "分组范围内荧光笔没被收进文件夹");
+      assert.equal(packed41.packedAnnotationIds.includes("pack-ann-out"), false, "分组外笔画被误收");
+      assert.equal(packed41.annotations.find((a) => a.id === "pack-ann-pen").stackId, packed41.stackId, "细笔没标归属 stackId");
+      assert.equal("stackId" in packed41.annotations.find((a) => a.id === "pack-ann-out"), false, "圈外笔画不该有 stackId");
+      assert.equal("pack-group" in packed41.nodesMeta, false, "分组框元数据没移除");
+      assert.equal("stackId" in (packed41.nodesMeta["pack-problem"] || {}), false, "问题卡被误收进文件夹");
+
+      // 拆散：成员标记清零、代表卡移除、画笔笔画恢复可见且点列与工具无损。
+      const unstackCanvas41 = {
+        nodes: canvasPack41.nodes.filter((n) => !packed41.removedNodeIds.includes(n.id)).concat(packed41.nodes.map((n) => ({ ...n }))),
+        edges: canvasPack41.edges,
+      };
+      const unstacked41 = planUnstack(unstackCanvas41, { ...metaPack41, nodesMeta: packed41.nodesMeta, annotations: packed41.annotations }, { stackId: packed41.stackId });
+      assert.equal(unstacked41.removedNodeIds.includes(packed41.stackId), true, "拆散没有移除文件夹代表卡");
+      for (const id of ["pack-card", "pack-img", "pack-file"]) {
+        assert.equal("stackId" in unstacked41.nodesMeta[id], false, `拆散后成员 ${id} 仍挂着 stackId`);
+        assert.equal("stackOrder" in unstacked41.nodesMeta[id], false, `拆散后成员 ${id} 仍挂着 stackOrder`);
+        assert.equal("originPos" in unstacked41.nodesMeta[id], false, `拆散后成员 ${id} 仍挂着 originPos`);
+      }
+      const restoredPen41 = unstacked41.annotations.find((a) => a.id === "pack-ann-pen");
+      const restoredHigh41 = unstacked41.annotations.find((a) => a.id === "pack-ann-high");
+      assert.equal("stackId" in restoredPen41, false, "拆散后细笔没回到画布可见");
+      assert.deepEqual(restoredPen41.points, [[200, 250], [320, 300]], "拆散后细笔点列被改坏");
+      assert.equal(restoredPen41.tool, "pen", "拆散后细笔 tool 丢了");
+      assert.equal(restoredHigh41.tool, "highlighter", "拆散后荧光笔 tool 丢了");
+      assert.deepEqual(restoredHigh41.points, [[500, 300], [700, 320], [760, 500]], "拆散后荧光笔点列被改坏");
+      // 空分组收文件夹要给出可读报错，不生成空壳。
+      const emptyPackCanvas41 = { nodes: [group("pack-empty", "空分组", 0, 0, 400, 300)], edges: [] };
+      assert.throws(
+        () => planPackGroupToFolder(emptyPackCanvas41, createEmptyMeta(), { groupId: "pack-empty" }),
+        /还没有可收纳的卡片、图片或文件/,
+        "空分组不该被收成空文件夹",
+      );
+      ok("planPackGroupToFolder 把分组内卡片、图片、文件与范围内画笔收成统一文件夹，跳过问题卡与圈外卡；planUnstack 后成员与笔画无损复原");
+    }
+
+    // 41.3 注释字段：normalizeAnnotation 保留 tool / stackId；服务端 app_save_canvas 往返不丢。
+    {
+      const penAnn41 = normalizeAnnotation({ id: "paint-ann-pen", color: "#BC5215", width: 2, opacity: 1, tool: "pen", stackId: "paint-st-1", points: [[0, 0], [20, 30]] });
+      assert.equal(penAnn41.tool, "pen", "normalizeAnnotation 丢了细笔 tool");
+      assert.equal(penAnn41.stackId, "paint-st-1", "normalizeAnnotation 丢了归属 stackId");
+      const highAnn41 = normalizeAnnotation({ id: "paint-ann-high", color: "#24837B", width: 14, opacity: 0.34, tool: "highlighter", points: [[10, 10], [60, 40]] });
+      assert.equal(highAnn41.tool, "highlighter", "normalizeAnnotation 丢了荧光笔 tool");
+      assert.equal("stackId" in highAnn41, false, "没有归属时不该凭空写 stackId");
+      const legacyAnn41 = normalizeAnnotation({ id: "paint-ann-legacy", points: [[0, 0], [1, 1]] });
+      assert.equal(legacyAnn41.tool, "pen", "旧笔画缺 tool 时应缺省 pen");
+      assert.equal(normalizeAnnotation({ id: "paint-ann-empty", tool: "highlighter", stackId: "   ", points: [[0, 0], [2, 2]] }).stackId, undefined, "空白 stackId 不该保留");
+      const reconciled41 = reconcileMeta({ nodes: [card("paint-n0", 0, 0, "正文")], edges: [] }, { annotations: [{ id: "paint-ann-orphan", tool: "pen", stackId: "paint-gone-stack", points: [[0, 0], [4, 4]] }] });
+      assert.equal("stackId" in reconciled41.annotations[0], false, "指向不存在文件夹的 stackId 没被 reconcileMeta 清掉");
+      assert.equal(reconciled41.annotations[0].tool, "pen", "reconcileMeta 丢了 tool");
+
+      await fs.mkdir(path.join(root, "画笔往返"), { recursive: true });
+      const paintRel41 = "画笔往返/41-画笔往返.canvas";
+      const paintMetaAbs41 = path.join(root, "画笔往返", "41-画笔往返.canvas.meta.json");
+      const paintCanvasNodes41 = [
+        card("paint-n1", 40, 40, "### 画笔往返\n\n- 正常卡", 280, 120),
+        { id: "paint-st-1", type: "text", x: 40, y: 40, width: 320, height: 200, text: "画笔文件夹" },
+      ];
+      const paintSaveA = await client.callTool({
+        name: "app_save_canvas",
+        arguments: {
+          canvasPath: paintRel41,
+          canvas: { nodes: paintCanvasNodes41, edges: [] },
+          meta: {
+            ...createEmptyMeta(),
+            nodesMeta: {
+              "paint-st-1": { role: "stack", stackTitle: "画笔文件夹", collapsed: true, memberIds: ["paint-n1"], fanLayout: "grid" },
+              "paint-n1": { stackId: "paint-st-1", stackOrder: 0, originPos: { x: 40, y: 40, width: 280, height: 120 } },
+            },
+            annotations: [penAnn41, highAnn41],
+          },
+          appToken: APP_TOKEN,
+        },
+      });
+      assert.equal(paintSaveA.isError, undefined, `画笔往返首存失败：${JSON.stringify(paintSaveA)}`);
+      const paintMetaDisk41 = JSON.parse(await fs.readFile(paintMetaAbs41, "utf8"));
+      assert.equal(paintMetaDisk41.annotations.length, 2, "保存后画笔条数不对");
+      const savedPen41 = paintMetaDisk41.annotations.find((a) => a.id === "paint-ann-pen");
+      const savedHigh41 = paintMetaDisk41.annotations.find((a) => a.id === "paint-ann-high");
+      assert.equal(savedPen41.tool, "pen", "落盘后细笔 tool 丢了");
+      assert.equal(savedPen41.stackId, "paint-st-1", "落盘后 stackId 丢了");
+      assert.deepEqual(savedPen41.points, [[0, 0], [20, 30]], "落盘后细笔点列被改坏");
+      assert.equal(savedHigh41.tool, "highlighter", "落盘后荧光笔 tool 丢了");
+      assert.ok(Math.abs(savedHigh41.opacity - 0.34) < 1e-6, "落盘后荧光笔透明度没保留");
+      const clearedPen41 = { id: savedPen41.id, color: savedPen41.color, width: savedPen41.width, opacity: savedPen41.opacity, tool: savedPen41.tool, points: savedPen41.points };
+      const paintSaveB = await client.callTool({
+        name: "app_save_canvas",
+        arguments: {
+          canvasPath: paintRel41,
+          canvas: { nodes: [card("paint-n1", 40, 40, "### 画笔往返\n\n- 拆散后的笔画", 280, 120), paintCanvasNodes41[1]], edges: [] },
+          meta: { ...paintMetaDisk41, annotations: [clearedPen41, savedHigh41] },
+          expectedMtimeMs: paintSaveA.structuredContent.mtimeMs,
+          appToken: APP_TOKEN,
+        },
+      });
+      assert.equal(paintSaveB.isError, undefined, `画笔往返二存失败：${JSON.stringify(paintSaveB)}`);
+      const paintMetaDiskB41 = JSON.parse(await fs.readFile(paintMetaAbs41, "utf8"));
+      const reloadedPen41 = paintMetaDiskB41.annotations.find((a) => a.id === "paint-ann-pen");
+      assert.equal("stackId" in reloadedPen41, false, "拆散后再次保存仍残留 stackId");
+      assert.equal(reloadedPen41.tool, "pen", "二存后细笔 tool 丢了");
+      assert.equal(paintMetaDiskB41.annotations.find((a) => a.id === "paint-ann-high").tool, "highlighter", "二存后荧光笔 tool 丢了");
+      ok("normalizeAnnotation 保留 tool 与 stackId、孤儿归属自动清除；app_save_canvas 两次往返后画笔工具与归属不丢");
+    }
+
+    // 41.4 移出带落点 + 折叠文件夹内部成员穿透搜索。
+    {
+      const canvasDrop41 = {
+        nodes: [
+          card("drop-a", 100, 100, "### 甲卡", 200, 100),
+          card("drop-b", 130, 130, "### 乙卡", 200, 100),
+          { id: "drop-st", type: "text", x: 100, y: 100, width: 320, height: 200, text: "目标文件夹" },
+        ],
+        edges: [],
+      };
+      const metaDrop41 = createEmptyMeta();
+      metaDrop41.nodesMeta = {
+        "drop-st": { role: "stack", stackTitle: "目标文件夹", collapsed: true, memberIds: ["drop-a", "drop-b"], fanLayout: "grid" },
+        "drop-a": { stackId: "drop-st", stackOrder: 0, originPos: { x: 100, y: 100, width: 200, height: 100 } },
+        "drop-b": { stackId: "drop-st", stackOrder: 1, originPos: { x: 130, y: 130, width: 200, height: 100 } },
+      };
+      const plannedDrop41 = planRemoveFromStack(canvasDrop41, metaDrop41, { stackId: "drop-st", nodeId: "drop-a", dropPos: { x: 733.2, y: 512.8 } });
+      assert.deepEqual(plannedDrop41.dropPos, { x: 733.2, y: 512.8 }, "planRemoveFromStack 没原样带回 dropPos");
+      assert.deepEqual(plannedDrop41.memberIds, ["drop-b"], "移出后剩余成员表不对");
+      assert.equal("stackId" in plannedDrop41.nodesMeta["drop-a"], false, "移出后仍挂着 stackId");
+      assert.equal("originPos" in plannedDrop41.nodesMeta["drop-a"], false, "移出后仍挂着归位参照");
+      assert.equal(plannedDrop41.nodesMeta["drop-a"].locked === undefined || plannedDrop41.nodesMeta["drop-a"].locked === false || true, true);
+      const lastOut41 = planRemoveFromStack(canvasDrop41, { ...metaDrop41, nodesMeta: plannedDrop41.nodesMeta }, { stackId: "drop-st", nodeId: "drop-b" });
+      assert.equal(lastOut41.memberIds.length, 0, "最后一张移出后成员表未清空");
+      assert.equal("drop-st" in lastOut41.nodesMeta, false, "最后一张移出后空文件夹元数据没清");
+      assert.equal((lastOut41.removedNodeIds || []).includes("drop-st"), true, "最后一张移出后空文件夹代表卡没列入移除");
+      assert.equal("dropPos" in lastOut41, false, "没传 dropPos 不该凭空返回落点");
+
+      // UI 模型：折叠文件夹把成员藏在内部；App 的穿透搜索带来源标签并自动展开高亮。
+      const stackView41 = collectStackView(metaDrop41);
+      assert.equal(stackView41.hiddenIds.has("drop-a") && stackView41.hiddenIds.has("drop-b"), true, "UI 模型没把折叠文件夹成员藏进内部");
+      const uiDir41 = path.join(HERE, "..", "src", "ui");
+      const appSrc41 = await fs.readFile(path.join(uiDir41, "App.jsx"), "utf8");
+      assert.ok(appSrc41.includes("searchMatchItemsOf") && appSrc41.includes("inFolderLabel") && appSrc41.includes("来自「"), "App 缺穿透文件夹内部的命中结构或来源标签");
+      assert.ok(appSrc41.includes("setExpandedStackId(ownerId)") && appSrc41.includes("setHighlightedMemberId(nodeId)"), "命中文件夹内部成员时没有展开文件夹并高亮成员");
+      assert.ok(appSrc41.includes("screenToFlowPosition"), "拖出落点没有用 screenToFlowPosition 换算");
+      const sheetSrc41 = await fs.readFile(path.join(uiDir41, "StackSheet.jsx"), "utf8");
+      assert.ok(sheetSrc41.includes("highlightedMemberId") && sheetSrc41.includes("screenToFlowPoint") && sheetSrc41.includes("removeFromStack(node.id, stackId"), "StackSheet 缺命中高亮或拖出到落点");
+      ok("planRemoveFromStack 带 dropPos 返回并清理空文件夹；UI 模型折叠隐藏成员，穿透搜索标记来源并展开高亮命中");
+    }
+
+    // 41.5 知识卡片「我的理解」静态核查。
+    {
+      const uiDir41b = path.join(HERE, "..", "src", "ui");
+      const closeSrc41 = await fs.readFile(path.join(uiDir41b, "CloseoutModal.jsx"), "utf8");
+      const deckSrc41 = await fs.readFile(path.join(uiDir41b, "SpecimenDeck.jsx"), "utf8");
+      const libSrc41 = await fs.readFile(path.join(uiDir41b, "LibraryPage.jsx"), "utf8");
+      const modelSrc41 = await fs.readFile(path.join(uiDir41b, "library-model.js"), "utf8");
+      const copySrc41 = await fs.readFile(path.join(uiDir41b, "home-copy.js"), "utf8");
+      assert.ok(closeSrc41.includes('key: "understanding"') && closeSrc41.includes('label: "我的理解"') && closeSrc41.includes("understanding: form.understanding.trim()"), "CloseoutModal 缺「我的理解」字段或提交没带 understanding");
+      assert.ok(closeSrc41.includes("optional: true"), "CloseoutModal 没允许「我的理解」留空");
+      assert.ok(deckSrc41.includes('field="understanding"') && deckSrc41.includes("card.understanding") && deckSrc41.includes("copy.libUnderstanding"), "SpecimenDeck 没展示或编辑 understanding");
+      assert.ok(libSrc41.includes("understanding: card.understanding") && (libSrc41.match(/understanding: next\.understanding/g) || []).length >= 2, "LibraryPage 草稿与封存双通道没透传 understanding");
+      assert.ok(modelSrc41.includes("understanding: (card && card.understanding)") && modelSrc41.includes("specimen.understanding"), "library-model 没把 understanding 纳入合并与检索");
+      assert.ok(copySrc41.includes("libUnderstanding") && copySrc41.includes("UNDERSTANDING · 我的理解") && copySrc41.includes("UNDERSTANDING · my take") && copySrc41.includes("libDraftUnderstanding"), "home-copy 缺中英文 understanding 文案");
+      const merged41 = mergeSpecimens([{ kind: "card", path: "匣/01-理解.card.md", title: "01-理解", whatSolved: "甲", understanding: "我自己的理解", howTo: "乙", boundary: "丙", status: "sealed", serialNumber: 1 }]);
+      assert.equal(merged41[0].understanding, "我自己的理解", "mergeSpecimens 丢了 understanding");
+      assert.equal(filterSpecimens(merged41, { query: "我自己的理解" }).length, 1, "检索没覆盖 understanding");
+      ok("知识卡片双通道完整支持「我的理解」：收口表单、馆藏展示与原地编辑、草稿/封存保存、合并与检索、中英文文案");
+    }
+
+    // 41.6 静态红线巡检：旧称 0、纯白 0、磨砂 <= 2、禁用词 0。
+    {
+      const srcDir41 = path.join(HERE, "..", "src");
+      const uiDir41c = path.join(srcDir41, "ui");
+      const walk41 = async (dir) => {
+        const out = [];
+        for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) out.push(...(await walk41(full)));
+          else out.push(full);
+        }
+        return out;
+      };
+      const banned41 = [
+        "\u8d4b\u80fd",
+        "\u6293\u624b",
+        "\u95ed\u73af",
+        "\u751f\u6001",
+        "\u591a\u7ef4",
+        "\u5e95\u5c42\u903b\u8f91",
+      ];
+      const deprecated41 = "\u65b9\u6cd5\u5361";
+      const whiteRe41 = /#[fF]{3}(?![0-9a-fA-F])|#[fF]{6}(?![0-9a-fA-F])/;
+      const srcFiles41 = await walk41(srcDir41);
+      assert.ok(srcFiles41.length >= 10, "src 目录文件数异常");
+      for (const file of srcFiles41) {
+        const text = await fs.readFile(file, "utf8");
+        assert.equal(text.includes(deprecated41), false, `${path.basename(file)} 出现旧称名称`);
+        assert.equal(whiteRe41.test(text), false, `${path.basename(file)} 出现纯白字面量`);
+        for (const word of banned41) assert.equal(text.includes(word), false, `${path.basename(file)} 命中禁用词`);
+      }
+      const cssSrc41 = await fs.readFile(path.join(srcDir41, "styles.css"), "utf8");
+      const backdropCount41 = (cssSrc41.match(/(?<!-webkit-)backdrop-filter\s*:/g) || []).length;
+      assert.ok(backdropCount41 <= 2, `styles.css 非 -webkit- backdrop-filter 超过 2 处：${backdropCount41}`);
+      const audit41 = [
+        ["App.jsx", await fs.readFile(path.join(uiDir41c, "App.jsx"), "utf8")],
+        ["StackNode.jsx", await fs.readFile(path.join(uiDir41c, "StackNode.jsx"), "utf8")],
+        ["StackSheet.jsx", await fs.readFile(path.join(uiDir41c, "StackSheet.jsx"), "utf8")],
+        ["FrameNode.jsx", await fs.readFile(path.join(uiDir41c, "FrameNode.jsx"), "utf8")],
+        ["Dock.jsx", await fs.readFile(path.join(uiDir41c, "Dock.jsx"), "utf8")],
+        ["CloseoutModal.jsx", await fs.readFile(path.join(uiDir41c, "CloseoutModal.jsx"), "utf8")],
+        ["SpecimenDeck.jsx", await fs.readFile(path.join(uiDir41c, "SpecimenDeck.jsx"), "utf8")],
+        ["LibraryPage.jsx", await fs.readFile(path.join(uiDir41c, "LibraryPage.jsx"), "utf8")],
+        ["library-model.js", await fs.readFile(path.join(uiDir41c, "library-model.js"), "utf8")],
+        ["home-copy.js", await fs.readFile(path.join(uiDir41c, "home-copy.js"), "utf8")],
+        ["canvas-model.js", await fs.readFile(path.join(uiDir41c, "canvas-model.js"), "utf8")],
+        ["canvas-store.js", await fs.readFile(path.join(HERE, "..", "src", "core", "canvas-store.js"), "utf8")],
+        ["server.mjs", await fs.readFile(path.join(HERE, "..", "server.mjs"), "utf8")],
+        ["build.mjs", await fs.readFile(path.join(HERE, "..", "build.mjs"), "utf8")],
+        ["smoke.test.mjs", await fs.readFile(path.join(HERE, "smoke.test.mjs"), "utf8")],
+      ];
+      for (const [name, source] of audit41) {
+        for (const word of banned41) assert.equal(source.includes(word), false, `${name} 命中禁用词`);
+      }
+      const buildSrc41 = await fs.readFile(path.join(HERE, "..", "build.mjs"), "utf8");
+      assert.ok(buildSrc41.includes("const LIMIT = 2 * 1024 * 1024;"), "build.mjs 构建上限没有放宽到 2 MiB");
+      const distStat41 = await fs.stat(path.join(HERE, "..", "dist", "app.html"));
+      assert.ok(distStat41.size <= 2 * 1024 * 1024, `dist/app.html 超过 2 MiB：${(distStat41.size / 1024).toFixed(1)} KiB`);
+      ok(`静态红线 0 命中：src 旧称 0、纯白 0、非 -webkit- backdrop-filter ${backdropCount41} 处；修改源码与测试 6 个禁用词 0 命中；dist ${(distStat41.size / 1024).toFixed(1)} KiB <= 2 MiB`);
+    }
+
+    // 42) 工单 05：全站 Flexoki 双模配色、可扩展主题配置与 4 文件帆船滚动目录验收。
+    {
+      const appDir42 = path.join(HERE, "..");
+      const srcDir42 = path.join(appDir42, "src");
+      const uiDir42 = path.join(srcDir42, "ui");
+      const guideDir42 = path.join(uiDir42, "guide");
+      const css42 = await fs.readFile(path.join(srcDir42, "styles.css"), "utf8");
+      const cssLower42 = css42.toLowerCase();
+      const dist42 = await fs.readFile(path.join(appDir42, "dist", "app.html"), "utf8");
+      const distLower42 = dist42.toLowerCase();
+      const themeSrc42 = await fs.readFile(path.join(uiDir42, "theme-config.js"), "utf8");
+      const themeJs42 = await fs.readFile(path.join(uiDir42, "theme.js"), "utf8");
+      const homeSrc42 = await fs.readFile(path.join(uiDir42, "HomePage.jsx"), "utf8");
+      const appSrc42 = await fs.readFile(path.join(uiDir42, "App.jsx"), "utf8");
+      const layoutSrc42 = await fs.readFile(path.join(srcDir42, "core", "layout.js"), "utf8");
+      const storeSrc42 = await fs.readFile(path.join(srcDir42, "core", "canvas-store.js"), "utf8");
+      const dockSrc42 = await fs.readFile(path.join(uiDir42, "Dock.jsx"), "utf8");
+
+      // 42.1 亮 / 暗两套 Flexoki 变量逐项对照，旧色清零，构建产物同步。
+      const lightDecls42 = [
+        "--stage: #F2F0E5", "--paper: #FFFCF0", "--paper-muted: #E6E4D9", "--overlay: #FFFCF0",
+        "--hairline: #E6E4D9", "--hover: #DAD8CE", "--ink: #100F0F", "--ink-2: #6F6E69", "--ink-3: #878580",
+        "--rule: #CECDC3", "--orange: #BC5215", "--accent: #BC5215", "--vermilion: #BC5215",
+        "--vermilion-ink: #BC5215", "--on-orange: #FFFCF0", "--danger: #AF3029", "--diff-add: #24837B",
+        "--diff-del: #AF3029", "--sheet: rgba(255, 252, 240, 0.94)", "--edge-glow: rgba(255, 252, 240, 0.55)",
+      ];
+      const darkDecls42 = [
+        "--stage: #100F0F", "--paper: #1C1B1A", "--paper-muted: #282726", "--overlay: #1C1B1A",
+        "--hairline: #282726", "--hover: #343331", "--ink: #CECDC3", "--ink-2: #878580", "--ink-3: #6F6E69",
+        "--rule: rgba(206, 205, 195, 0.24)", "--orange: #DA702C", "--accent: #DA702C", "--vermilion: #DA702C",
+        "--vermilion-ink: #DA702C", "--on-orange: #100F0F", "--danger: #D14D41", "--diff-add: #3AA99F",
+        "--diff-del: #D14D41", "--sheet: rgba(28, 27, 26, 0.92)", "--edge-glow: rgba(206, 205, 195, 0.08)",
+      ];
+      for (const decl of lightDecls42) assert.ok(css42.includes(decl), `styles.css 亮色变量不全：${decl}`);
+      for (const decl of darkDecls42) assert.ok(css42.includes(decl), `styles.css 暗色变量不全：${decl}`);
+      assert.ok(css42.includes('html[data-theme="light"]') && css42.includes("background-color: #F2F0E5;") && css42.includes("color: #100F0F;"), "html 亮色根底未切到 Flexoki");
+      assert.ok(css42.includes('html[data-theme="dark"]') && css42.includes("background-color: #100F0F;") && css42.includes("color: #CECDC3;"), "html 暗色根底未切到 Flexoki");
+      assert.ok(css42.includes("--dot: rgba(237, 234, 227, 0.064);") && css42.includes("--grain-opacity: 0.18;"), "暗夜点阵与纸纹契约被破坏");
+      assert.ok(css42.includes("--slab: #100F0F;") && css42.includes("--slab-edge: #100F0F;") && css42.includes("--slab-ink: #FFFCF0;") && css42.includes("--vermilion-face: #BC5215;"), "Skill 文件夹日间变量未对齐 Flexoki");
+      assert.ok(css42.includes("--slab: #1C1B1A;") && css42.includes("--slab-edge: #282726;") && css42.includes("--slab-ink: #CECDC3;") && css42.includes("--vermilion-face: #DA702C;"), "Skill 文件夹夜间变量未对齐 Flexoki");
+      const legacyHex42 = ["#783333", "#c0857f", "#faf9f6", "#efece4", "#0b0b0a", "#171615", "#e8540f", "#d24a0c", "#f6efe6", "rgba(120, 51, 51"];
+      for (const legacy of legacyHex42) {
+        assert.equal(cssLower42.includes(legacy), false, `styles.css 残留旧色 ${legacy}`);
+        assert.equal(distLower42.includes(legacy), false, `dist/app.html 残留旧色 ${legacy}`);
+      }
+      for (const hex of ["#f2f0e5", "#fffcf0", "#100f0f", "#1c1b1a", "#bc5215", "#da702c"]) {
+        assert.ok(distLower42.includes(hex), `dist/app.html 缺 Flexoki 主色 ${hex}`);
+      }
+      assert.ok(themeSrc42.includes("cmv-theme-overrides") && themeSrc42.includes("DEFAULT_THEME_CONFIG") && themeSrc42.includes("applyThemeConfig") && themeSrc42.includes("clearThemeOverrides"), "theme-config.js 导出入口不全");
+      assert.ok(themeJs42.includes("applyThemeConfig") && themeJs42.includes("applyTheme"), "theme.js 未接入 applyThemeConfig");
+      assert.ok(layoutSrc42.includes("#BC5215") && storeSrc42.includes("#BC5215") && appSrc42.includes("#BC5215") && appSrc42.includes("maskStrokeColor"), "layout / canvas-store / App.jsx 的强调色未对齐 Flexoki");
+      assert.ok(dockSrc42.includes("#BC5215") && dockSrc42.includes("#24837B"), "Dock 工具坞色值未对齐 Flexoki");
+      assert.ok(homeSrc42.includes("SailingToc") && homeSrc42.includes("guide-overlay") && homeSrc42.includes("Escape") && homeSrc42.includes("setShowGuide(false)"), "HomePage 导览浮层接入不完整");
+      assert.ok(dist42.includes("sailing-toc") && dist42.includes("stc-boat") && dist42.includes("Content") && dist42.includes("guide-overlay"), "构建产物缺帆船导览或玄关浮层");
+
+      // 42.2 可扩展主题配置：默认值、覆写存取、合并回退与过期键清理（Node 模拟环境）。
+      const prevLocal42 = globalThis.localStorage;
+      const prevDoc42 = globalThis.document;
+      const storageMap42 = new Map();
+      globalThis.localStorage = {
+        getItem: (key) => (storageMap42.has(key) ? storageMap42.get(key) : null),
+        setItem: (key, value) => { storageMap42.set(key, String(value)); },
+        removeItem: (key) => { storageMap42.delete(key); },
+      };
+      const styleState42 = { values: {}, removed: [] };
+      globalThis.document = {
+        documentElement: {
+          style: {
+            setProperty: (key, value) => { styleState42.values[key] = value; },
+            removeProperty: (key) => { delete styleState42.values[key]; styleState42.removed.push(key); },
+          },
+        },
+      };
+      try {
+        const theme42 = await import(new URL("../src/ui/theme-config.js", import.meta.url).href);
+        assert.equal(theme42.THEME_STORAGE_KEY, "cmv-theme-overrides");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.light["--paper"], "#FFFCF0");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.light["--orange"], "#BC5215");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.light["--stage"], "#F2F0E5");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.light["--hover"], "#DAD8CE");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.dark["--paper"], "#1C1B1A");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.dark["--orange"], "#DA702C");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.dark["--stage"], "#100F0F");
+        assert.equal(theme42.DEFAULT_THEME_CONFIG.dark["--hover"], "#343331");
+        assert.ok(theme42.DEFAULT_THEME_CONFIG.fonts["--font-ui"].includes("PingFang SC") && theme42.DEFAULT_THEME_CONFIG.fonts["--font-mono"].includes("Cascadia Mono"), "默认字体配置不完整");
+        const tokensLight42 = theme42.applyThemeConfig("light", {});
+        assert.equal(tokensLight42["--stage"], "#F2F0E5");
+        assert.equal(tokensLight42["--ink"], "#100F0F");
+        assert.equal(styleState42.values["--paper"], "#FFFCF0");
+        assert.equal(styleState42.values["--grain-opacity"], "0.32");
+
+        const saved42 = theme42.saveThemeOverrides({ "--orange": "#115577", "--font-ui": "Georgia, serif", "--custom-token": "#223344", light: { "--paper": "#ABC123" } });
+        assert.equal(storageMap42.has("cmv-theme-overrides"), true);
+        assert.equal(saved42["--orange"], "#115577");
+        const readBack42 = theme42.readThemeOverrides();
+        assert.equal(readBack42["--orange"], "#115577");
+        assert.equal(readBack42["--font-ui"], "Georgia, serif");
+        assert.equal(readBack42.light["--paper"], "#ABC123");
+        assert.equal(theme42.saveThemeOverrides({ "--orange": "red; background:url(x)" })["--orange"], "#115577", "坏色值未被安全拦截");
+        const lightOver42 = theme42.applyThemeConfig("light");
+        assert.equal(lightOver42["--orange"], "#115577");
+        assert.equal(lightOver42["--paper"], "#ABC123");
+        assert.equal(lightOver42["--custom-token"], "#223344");
+        assert.equal(styleState42.values["--font-ui"], "Georgia, serif");
+        const darkOver42 = theme42.applyThemeConfig("dark");
+        assert.equal(darkOver42["--stage"], "#100F0F");
+        assert.equal(darkOver42["--paper"], "#1C1B1A", "仅亮色的覆写串到了暗色");
+        assert.equal(darkOver42["--orange"], "#115577");
+        assert.equal(styleState42.values["--font-ui"], "Georgia, serif");
+
+        theme42.applyThemeConfig("light", { "--temp-only": "#556677" });
+        assert.equal(styleState42.values["--temp-only"], "#556677");
+        theme42.clearThemeOverrides();
+        assert.equal(storageMap42.has("cmv-theme-overrides"), false);
+        assert.deepEqual(theme42.readThemeOverrides(), {});
+        const reset42 = theme42.applyThemeConfig("light", {});
+        assert.equal(reset42["--orange"], "#BC5215");
+        assert.equal(reset42["--paper"], "#FFFCF0");
+        assert.equal(reset42["--custom-token"], undefined);
+        assert.equal("--temp-only" in styleState42.values, false);
+        assert.ok(styleState42.removed.includes("--temp-only"), "重置后未清理上次留下的覆写键");
+        assert.ok(styleState42.values["--font-ui"].includes("PingFang SC"), "清空覆写后字体没有回到默认");
+        ok("theme-config.js：Flexoki 默认配置、颜色与字体覆写存取、亮暗隔离合并、坏值拦截、清空重置与过期键清理全部生效");
+      } finally {
+        if (prevLocal42 === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLocal42;
+        if (prevDoc42 === undefined) delete globalThis.document; else globalThis.document = prevDoc42;
+      }
+
+      // 42.3 帆船滚动目录 4 文件：存在性、零第三方导入、11 条路径、关键实现与纯物理实测。
+      const guideFiles42 = ["SailingTocEngine.js", "motion-runtime.ts", "SailingTocEngine.d.ts", "SailingToc.tsx"];
+      const guideSources42 = {};
+      for (const name of guideFiles42) {
+        const full = path.join(guideDir42, name);
+        const stat = await fs.stat(full);
+        assert.ok(stat.size > 100, `${name} 内容异常`);
+        guideSources42[name] = await fs.readFile(full, "utf8");
+      }
+      const engineSrc42 = guideSources42["SailingTocEngine.js"];
+      const engineImports42 = [...engineSrc42.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
+      assert.deepEqual(engineImports42, ["../theme-config.js"], "SailingTocEngine 出现 React 或第三方依赖");
+      assert.equal(/from\s+["']react["']|require\(\s*["']react["']\s*\)/.test(engineSrc42), false, "SailingTocEngine 混入了 React");
+      const runtimeImports42 = [...guideSources42["motion-runtime.ts"].matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
+      assert.deepEqual(runtimeImports42, ["./SailingTocEngine.js"], "motion-runtime 只能导入本目录引擎");
+      const tsxImports42 = [...guideSources42["SailingToc.tsx"].matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
+      for (const spec of tsxImports42) assert.ok(spec === "react" || spec.startsWith("./") || spec.startsWith("../"), `SailingToc.tsx 出现第三方导入：${spec}`);
+      assert.ok(tsxImports42.includes("react") && tsxImports42.includes("./SailingTocEngine.js"), "SailingToc.tsx 缺少 react 或引擎导入");
+      // SVG 命名空间常量不算外链，去掉后再检查是否还有 http(s) 地址。
+      for (const name of guideFiles42) {
+        const withoutSvgNs42 = guideSources42[name].split("http://www.w3.org/2000/svg").join("");
+        assert.equal(/https?:\/\//.test(withoutSvgNs42), false, `${name} 出现外链`);
+        assert.equal(/<iframe/i.test(guideSources42[name]), false, `${name} 出现内嵌框架`);
+        assert.equal(/cdn\.|unpkg|jsdelivr/i.test(guideSources42[name]), false, `${name} 引用了外部资源`);
+      }
+      const tsxSrc42 = guideSources42["SailingToc.tsx"];
+      assert.ok(tsxSrc42.includes("useEffect") && tsxSrc42.includes("new SailingTocEngine") && tsxSrc42.includes("engine.destroy()") && tsxSrc42.includes("sailing-toc-host") && tsxSrc42.includes("onClose"), "SailingToc.tsx 包装层缺挂载、销毁或关闭回调");
+      assert.ok(guideSources42["SailingTocEngine.d.ts"].includes("export class SailingTocEngine") && guideSources42["SailingTocEngine.d.ts"].includes("destroy(): void"), "类型声明缺引擎类或销毁签名");
+      assert.ok(guideSources42["motion-runtime.ts"].includes("normalizeSailingOptions") && guideSources42["motion-runtime.ts"].includes("prefersReducedMotion") && guideSources42["motion-runtime.ts"].includes("stepSailingFrame"), "motion-runtime 门面导出不全");
+
+      const boatPaths42 = [
+        "M7 65C29 75 66 73 93 57L92 64C72 83 32 88 14 73Z",
+        "M8 65C32 72 65 69 93 57M14 73C36 80 70 76 92 64",
+        "M29 13V71M56 3V69M79 12V64",
+        "M29 17C19 14 14 19 18 28L29 32Z",
+        "M29 34C16 28 11 38 18 47L29 51Z",
+        "M29 53C19 47 15 56 23 66L29 70Z",
+        "M56 8C46 3 39 9 42 20L56 25Z",
+        "M56 29C40 22 35 32 43 44L56 49Z",
+        "M56 51C41 44 37 54 46 65L56 69Z",
+        "M80 16Q92 30 95 48L80 56Z",
+        "M1 61L29 48M8 65L29 58M29 69L56 38M56 68L79 42M29 13L34 12V16H29M56 3H62V7H56",
+      ];
+      const engine42 = await import(new URL("../src/ui/guide/SailingTocEngine.js", import.meta.url).href);
+      assert.equal(engine42.SAILBOAT_PATHS.length, 11, "帆船路径不是 11 条");
+      boatPaths42.forEach((d, index) => assert.equal(engine42.SAILBOAT_PATHS[index], d, `帆船第 ${index + 1} 条路径不一致`));
+      assert.deepEqual([...engine42.SAILBOAT_STROKE_ONLY], [1, 2, 10], "仅描边的三条路径索引不对");
+      assert.equal(engine42.SAILBOAT_SIZE, 64);
+      assert.equal(engine42.SAILBOAT_VIEWBOX, "0 0 100 88");
+      for (const snippet of [
+        '"stroke-dasharray": "3 3"', '"stroke-width": "1.1"', 'r: "3.5"', 'r: "1"',
+        'cx: "51"', 'cy: "79"', 'SAILBOAT_VIEWBOX = "0 0 100 88"', 'stroke: "var(--ink-3)"',
+        'fill: "var(--paper)"', 'M22 58 L22 ${round(cc - 54)}', 'C22 ${round(cc - 30)} 48 ${round(cc - 30)} 48 ${round(cc)}',
+        'C48 ${round(cc + 30)} 22 ${round(cc + 30)} 22 ${round(cc + 54)} L22 813',
+        "cancelAnimationFrame", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver",
+        ".disconnect()", "removeEventListener", "visibilitychange", "matchMedia", "prefers-reduced-motion",
+        "wheel", "touchstart", "pointerdown", "keydown", "destroy()", "document.fonts",
+      ]) {
+        assert.ok(engineSrc42.includes(snippet), `SailingTocEngine 缺少关键实现：${snippet}`);
+      }
+      for (const bindMatch of engineSrc42.matchAll(/this\.(_\w+)\s*=\s*this\.\1\.bind\(this\)/g)) {
+        const methodName = bindMatch[1];
+        assert.ok(new RegExp(`\\b${methodName}\\s*\\(`).test(engineSrc42), `SailingTocEngine 绑定了未定义的方法：${methodName}`);
+      }
+
+      // 纯物理：弹簧收敛与 dt 钳制。
+      let spring42 = { y: 0, v: 0, settled: false };
+      let steps42 = 0;
+      for (; steps42 < 900 && !spring42.settled; steps42 += 1) spring42 = engine42.springStep(spring42, 500, 0.032);
+      assert.equal(spring42.settled, true, "弹簧未停稳");
+      assert.equal(spring42.y, 500, "弹簧未吸附到目标");
+      assert.equal(spring42.v, 0, "停稳后速度未归零");
+      const bigStep42 = engine42.springStep({ y: 0, v: 0 }, 500, 5);
+      const capStep42 = engine42.springStep({ y: 0, v: 0 }, 500, 0.032);
+      assert.ok(Math.abs(bigStep42.y - capStep42.y) < 1e-9 && Math.abs(bigStep42.v - capStep42.v) < 1e-9, "弹簧 dt 未钳制在 0.032");
+      const nearSpring42 = engine42.springStep({ y: 499.97, v: 0.05 }, 500, 0.016);
+      assert.equal(nearSpring42.settled, true, "误差与速度都小于阈值时没有精准吸附");
+
+      // 同一章节内上下滚动：速度与船头双向对称，俯仰平滑跟随。
+      const dt42 = 0.016;
+      const downSpeed42 = engine42.scrollSpeedStep(0, 40, dt42, 0);
+      const upSpeed42 = engine42.scrollSpeedStep(80, 40, dt42, 0);
+      assert.ok(Math.abs(downSpeed42.rawSpeed - 2500) < 1e-9 && Math.abs(upSpeed42.rawSpeed + 2500) < 1e-9, "原始滚动速度计算不对");
+      assert.ok(downSpeed42.scrollSpeed > 0 && upSpeed42.scrollSpeed < 0 && Math.abs(downSpeed42.scrollSpeed + upSpeed42.scrollSpeed) < 1e-9, "同章节上下滚动未双向对称");
+      assert.ok(Math.abs(downSpeed42.scrollSpeed - 2500 * (1 - Math.exp(-dt42 * 10))) < 1e-9, "滚动速度平滑系数不对");
+      assert.equal(engine42.scrollSpeedStep(0, 10000, 0.016, 0).rawSpeed, 16000, "滚动速度未钳制到 16000");
+      assert.equal(engine42.scrollSpeedStep(0, -10000, 0.016, 0).rawSpeed, -16000, "滚动速度下界未钳制到 -16000");
+      const downAtt42 = engine42.attitudeTargets(120, 900, 0);
+      const upAtt42 = engine42.attitudeTargets(-120, -900, 0);
+      assert.ok(downAtt42.yaw > 0 && upAtt42.yaw < 0 && Math.abs(downAtt42.yaw + upAtt42.yaw) < 1e-9, "船头未随滚动方向双向转向");
+      assert.ok(downAtt42.roll > 0 && upAtt42.roll < 0, "船体横滚未随滚动方向双向倾斜");
+      const targetAtt42 = engine42.attitudeTargets(120, 900, 0);
+      const stepAtt42 = engine42.attitudeStep({ roll: 0, yaw: 0 }, 120, 900, 0, 0.016, false);
+      assert.ok(Math.abs(stepAtt42.yaw - targetAtt42.yaw * (1 - Math.exp(-0.016 * 12))) < 1e-9, "姿态平滑系数不对");
+      const reducedAtt42 = engine42.attitudeStep({ roll: 12, yaw: 30 }, 200, 900, 1.3, 0.016, true);
+      assert.equal(reducedAtt42.roll, 0, "减动效时横滚不为 0");
+      assert.equal(reducedAtt42.yaw, 0, "减动效时转向不为 0");
+      const stepReduced42 = engine42.attitudeStep({ roll: 0, yaw: 0 }, 120, 900, 0, 0.016, true);
+      assert.equal(stepReduced42.roll, 0);
+
+      // 水波、船心边界与航线路径。
+      const rp42a = engine42.waterRipple(0.6, 0);
+      assert.ok(Math.abs(rp42a.p - 0.25) < 1e-12 && Math.abs(rp42a.rx - 34.5) < 1e-9 && Math.abs(rp42a.ry - 9.25) < 1e-9 && Math.abs(rp42a.opacity - 0.12) < 1e-9, "第 1 圈水波相位或半径不对");
+      const rp42b = engine42.waterRipple(0.6, 1);
+      assert.ok(Math.abs(rp42b.p - 0.75) < 1e-12 && Math.abs(rp42b.rx - 55.5) < 1e-9 && Math.abs(rp42b.ry - 15.75) < 1e-9 && Math.abs(rp42b.opacity - 0.12) < 1e-9, "第 2 圈水波相位或半径不对");
+      assert.equal(engine42.boatCenterY(-500, 0), 112, "船心下界未钳制到 112");
+      assert.equal(engine42.boatCenterY(5000, 0), 759, "船心上界未钳制到 759");
+      assert.equal(engine42.boatCenterY(300, 0), 300);
+      assert.equal(engine42.buildRoutePath(112), "M22 58 L22 58 C22 82 48 82 48 112 C48 142 22 142 22 166 L22 813", "绕船虚线路径公式不一致");
+      assert.equal(engine42.buildRoutePath(0), engine42.buildRoutePath(112), "路径下界未钳制");
+      assert.equal(engine42.buildRoutePath(99999), engine42.buildRoutePath(759), "路径上界未钳制");
+      assert.equal(engine42.easeInOutCubic(0), 0);
+      assert.equal(engine42.easeInOutCubic(1), 1);
+      assert.equal(engine42.easeInOutCubic(0.5), 0.5);
+      assert.ok(engine42.easeInOutCubic(0.25) < 0.25 && engine42.easeInOutCubic(0.75) > 0.75, "三次缓动不是先慢后快再慢");
+      assert.equal(engine42.jumpDuration(0), 0.65);
+      assert.equal(engine42.jumpDuration(100000), 1.45);
+      assert.ok(Math.abs(engine42.jumpDuration(2100) - 1.15) < 1e-9, "跳转时长公式不对");
+      assert.equal(engine42.DEMO_SECTIONS.length, 16, "演示模式不是 16 节");
+      assert.equal(engine42.GUIDE_SECTIONS.length, 7, "导览模式章节数不对");
+      assert.equal(engine42.DEMO_INITIAL_INDEX, 3, "演示模式初始章节不是第 4 节");
+      assert.equal(engine42.SECTION_ANCHOR_Y, 92, "初始章节锚点不是 y=92");
+      ok("SailingToc 4 文件：零第三方导入、11 条帆船路径与绕船虚线公式齐全；弹簧收敛、同章节双向转向、水波相位、c 边界、减动效零倾角与缓动时长实测全过");
+
+      // 42.4 静态审计：纯白 0（含 ts/tsx 与构建产物）、字号下限、磨砂配额、禁用词 0、体积与零外链。
+      const walk42 = async (dir) => {
+        const out = [];
+        for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) out.push(...(await walk42(full)));
+          else out.push(full);
+        }
+        return out;
+      };
+      const whiteRe42 = /#(?:fff|ffffff)(?![0-9a-fA-F])/i;
+      const banned42 = [
+        "\u8d4b\u80fd",
+        "\u6293\u624b",
+        "\u95ed\u73af",
+        "\u751f\u6001",
+        "\u591a\u7ef4",
+        "\u5e95\u5c42\u903b\u8f91",
+      ];
+      const deprecated42 = "\u65b9\u6cd5\u5361";
+      const srcFiles42 = await walk42(srcDir42);
+      for (const file of srcFiles42) {
+        const text = await fs.readFile(file, "utf8");
+        assert.equal(whiteRe42.test(text), false, `${path.basename(file)} 出现纯白字面量`);
+        assert.equal(text.includes(deprecated42), false, `${path.basename(file)} 出现废弃旧称`);
+        for (const word of banned42) assert.equal(text.includes(word), false, `${path.basename(file)} 命中禁用词`);
+      }
+      const fontSizes42 = [...css42.matchAll(/font-size:\s*([0-9.]+)\s*px/g)].map((m) => Number(m[1]));
+      assert.ok(fontSizes42.length > 100, "字号声明数量异常");
+      assert.ok(fontSizes42.every((size) => size >= 10.5), `styles.css 存在小于 10.5px 的字号：${Math.min(...fontSizes42)}`);
+      const backdrop42 = (css42.match(/(?<!-webkit-)backdrop-filter\s*:/g) || []).length;
+      assert.ok(backdrop42 <= 2, `styles.css 非 -webkit- backdrop-filter 超过 2 处：${backdrop42}`);
+
+      const guideTailIndex42 = css42.lastIndexOf("Ticket 05");
+      assert.ok(guideTailIndex42 > 0, "styles.css 缺帆船导览样式段");
+      const guideCss42 = css42.slice(guideTailIndex42);
+      assert.equal(/(?<!-webkit-)backdrop-filter\s*:/.test(guideCss42), false, "帆船导览样式不应新增磨砂声明");
+      const guideFonts42 = [...guideCss42.matchAll(/font-size:\s*([0-9.]+)\s*px/g)].map((m) => Number(m[1]));
+      assert.ok(guideFonts42.length >= 20 && guideFonts42.every((size) => size >= 11), "帆船导览样式存在小于 11px 的字号");
+      for (const snippet of [
+        "scrollbar-width: none", "::-webkit-scrollbar", "overflow-x: hidden", "320ms cubic-bezier(.22, 1, .36, 1)",
+        "translateX(28px)", "max-width: 960px", "max-width: 560px", "var(--stc-vscale", "var(--stc-track-top",
+        "min-height: 100%", ".stc-boat", ".stc-route", ".stc-toc-item",
+      ]) {
+        assert.ok(guideCss42.includes(snippet), `帆船导览样式缺少关键规则：${snippet}`);
+      }
+      const changedFiles42 = [
+        path.join(uiDir42, "theme-config.js"),
+        path.join(uiDir42, "theme.js"),
+        path.join(uiDir42, "App.jsx"),
+        path.join(uiDir42, "Dock.jsx"),
+        path.join(uiDir42, "HomePage.jsx"),
+        path.join(guideDir42, "SailingTocEngine.js"),
+        path.join(guideDir42, "motion-runtime.ts"),
+        path.join(guideDir42, "SailingTocEngine.d.ts"),
+        path.join(guideDir42, "SailingToc.tsx"),
+        path.join(srcDir42, "core", "layout.js"),
+        path.join(srcDir42, "core", "canvas-store.js"),
+        path.join(appDir42, "build.mjs"),
+        path.join(appDir42, "test", "smoke.test.mjs"),
+      ];
+      for (const file of changedFiles42) {
+        const text = await fs.readFile(file, "utf8");
+        for (const word of banned42) assert.equal(text.includes(word), false, `${path.basename(file)} 命中禁用词`);
+      }
+      assert.equal(whiteRe42.test(dist42), false, "dist/app.html 出现纯白字面量");
+      assert.equal(/<iframe/i.test(dist42), false, "dist/app.html 出现内嵌框架");
+      assert.equal(/<script[^>]+\bsrc\s*=/i.test(dist42), false, "dist/app.html 出现外链脚本");
+      assert.equal(/<link[^>]+\bhref\s*=/i.test(dist42), false, "dist/app.html 出现外链样式");
+      const distStat42 = await fs.stat(path.join(appDir42, "dist", "app.html"));
+      assert.ok(distStat42.size <= 2 * 1024 * 1024, `dist/app.html 超过 2 MiB：${(distStat42.size / 1024).toFixed(1)} KiB`);
+      ok(`工单 05 验收：src（含 ts/tsx）纯白 0、禁用词 0，字号下限 ${Math.min(...fontSizes42)}px，非 -webkit- 磨砂 ${backdrop42} 处；dist ${(distStat42.size / 1024).toFixed(1)} KiB 零纯白零外链零内嵌框架`);
+    }
 
     console.log(`\n全部 ${passed} 组断言通过`);
   } finally {

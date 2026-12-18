@@ -6,7 +6,7 @@
 > **三层解耦入口**（换教法不必改软件）：
 > 1. **底层软件**：`mcp-canvas-app/` 只守物理安全与开放零件，不写死任何教学步骤；
 > 2. **极薄总控**：根目录 `DEFAULT-AGENT-PLAYBOOK.md`（默认智能体总控手册，`Harness`，智能体调度外壳）只定会话前检、按词匹配、模糊度路由与外部模型边界；
-> 3. **可替换方法卡**：`test-vault/skills/*.card.md`（`Method Card`，方法知识卡）每张自带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」，增删改卡片即可换教法。
+> 3. **可替换知识卡片**：`test-vault/skills/*.card.md`（`Method Card`，知识卡片）每张自带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」，增删改卡片即可换教法。
 
 > **通用主题定位**：只负责个人「输入 → **处理（左聊右画总工作台）** → 输出（沉淀至 Obsidian 资产知识库）」中的**处理**环节；覆盖学习理解、商业画布、内容创作三类场景。全部核心数据存为本地开放格式，不锁死在软件私有数据库里。
 > **本周可替换演示案例**：拿「普通人遇到收费白板或爱插嘴的 AI 工具 → 理清真实需求 → 选开放底座 → 判值不值得 → 只改最痛 20% 拿回主动权」跑通全流程并拍成首条口播演示。
@@ -67,7 +67,7 @@
 - `docs/design/MASTER-DESIGN.md`：本文件（内部总设计，含总目标锁与防嵌套红线；原根目录 `README.md`）
 - `README.md`：对外门面（是什么 / 怎么装 / 对比 / FAQ）
 - `DEFAULT-AGENT-PLAYBOOK.md`：极薄 `Harness`（智能体调度外壳）总控手册，只定会话前检、按词匹配、模糊度路由与外部模型边界
-- `test-vault/skills/*.card.md`：可替换方法知识卡（`Method Card`），每张带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」
+- `test-vault/skills/*.card.md`：可替换知识卡片（`Method Card`），每张带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」
 - `AGENTS.md` / `GLOSSARY.md`：项目级代理规矩与领域术语表
 - `docs/adr/0001..0004`：架构决策记录（含最新 `0004-mcp-app-canvas-and-single-writer.md`）
 - `docs/spec/canvas-mvp-spec-v1.1.md`：定稿开发规格说明书（含 4 项工程补丁与验收标准）

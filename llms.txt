@@ -1,11 +1,12 @@
 # XH-思维稿桌 · xh-draftboard
 
-> 本地优先的 AI 思考画布：标准 JSON Canvas 1.0（Obsidian 原生可开）+ 本地 MCP 服务唯一写者 + 三档写入权限与改前审批 + 可替换方法卡。给用本地 AI 代理做真实问题的非技术自学者。75 组冒烟断言，画布单文件 < 1 MiB、零外链。
+> 本地优先的 AI 思考画布：标准 JSON Canvas 1.0（Obsidian 原生可开）+ 本地 MCP 服务唯一写者（`server.mjs`）+ 浏览器独立模式（`npm run standalone`）+ 三档写入权限与改前审批 + 统一 Flexoki 双模与零依赖 `SailingToc` 交互导览 + 可替换知识卡片。99 组冒烟断言，单文件 `dist/app.html`（987.3 KiB，<= 2 MiB，零外链）。
 
 ## 核心文档
 
-- [README](https://github.com/Dragon-01-you/xh-draftboard#readme): 完整介绍、安装、快速开始
-- [快速开始](https://github.com/Dragon-01-you/xh-draftboard#快速开始): 三步跑通（npm ci → npm test → node server.mjs）
+- [README](https://github.com/Dragon-01-you/xh-draftboard#readme): 完整介绍、安装、快速开始与已实现特性
+- [Spec v2.0](https://github.com/Dragon-01-you/xh-draftboard/blob/main/docs/spec/xh-draftboard-spec-v2.0.md): V2 架构、安全权限、交互与视觉定稿规格
+- [更新日志](https://github.com/Dragon-01-you/xh-draftboard/blob/main/CHANGELOG.md): 改动记录与实测结果
 - [工作原理](https://github.com/Dragon-01-you/xh-draftboard#工作原理): 三层架构与三档写入权限
 - [常见问题](https://github.com/Dragon-01-you/xh-draftboard#常见问题): 高频疑问与边界
 - [对比同类项目](https://github.com/Dragon-01-you/xh-draftboard#对比同类项目): 与 Obsidian Canvas / Heptabase / Miro 的差异
@@ -15,7 +16,7 @@
 - [POSITIONING.md](https://github.com/Dragon-01-you/xh-draftboard/blob/main/POSITIONING.md): 定位、竞争替代品、四真四伪自检
 - [MESSAGE.md](https://github.com/Dragon-01-you/xh-draftboard/blob/main/MESSAGE.md): 一句话、三支柱、六条异议回应
 - [教学画布样例 05-工程思维写作.canvas](https://github.com/Dragon-01-you/xh-draftboard/blob/main/test-vault/05-%E5%B7%A5%E7%A8%8B%E6%80%9D%E7%BB%B4%E5%86%99%E4%BD%9C.canvas): 真实 JSON Canvas 1.0 画布（4 张 SVG 蓝图 + 6 张卡 + 4 条连线）
-- [方法卡目录](https://github.com/Dragon-01-you/xh-draftboard/tree/main/test-vault/skills): 4 张默认 `.card.md`，带 trigger 与适用边界
+- [知识卡片目录](https://github.com/Dragon-01-you/xh-draftboard/tree/main/test-vault/skills): 4 张默认 `.card.md`，带 trigger 与适用边界
 - [package.json](https://github.com/Dragon-01-you/xh-draftboard/blob/main/mcp-canvas-app/package.json): 依赖、脚本与版本（v1.2.0）
 
 ## 引用与许可
@@ -26,6 +27,6 @@
 
 ## 可选
 
-- [内部总设计（原 README）](https://github.com/Dragon-01-you/xh-draftboard/blob/main/docs/design/MASTER-DESIGN.md)
+- [内部总设计](https://github.com/Dragon-01-you/xh-draftboard/blob/main/docs/design/MASTER-DESIGN.md)
 - [CONTRIBUTING.md](https://github.com/Dragon-01-you/xh-draftboard/blob/main/CONTRIBUTING.md)
 - [English README](https://github.com/Dragon-01-you/xh-draftboard/blob/main/README_EN.md)

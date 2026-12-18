@@ -181,8 +181,8 @@ export function analyzeCanvas(canvasObj, prevHashesMap, metaObj) {
     if (total > 15 && foldedRatio < 0.3) {
       alerts.push({
         code: "A6_抽屉过浅",
-        title: "草稿都还在主视野",
-        detail: `画布已有 ${total} 张卡，半折进抽屉的只有 ${foldedCount} 张（占 ${Math.round(foldedRatio * 100)}%）。要不要先折一批？`,
+        title: "草稿卡都还摊在主视野",
+        detail: `画布已有 ${total} 张卡，侧车里记成半折的只有 ${foldedCount} 张（占 ${Math.round(foldedRatio * 100)}%）。`,
         nodeIds: cards.filter((n) => metaOf(n.id)?.archiveTier !== "half").map((n) => n.id).slice(0, 12),
       });
     }
@@ -236,7 +236,7 @@ function buildQuestions(alerts, cards) {
       push(alert, `右半区已经 ${alert.nodeIds.length} 张，左半区还很空。原文「${clip(sample?.text || "", 40)}」——这轮真正要解决的问题，能一句话写成什么？`, alert.nodeIds);
     } else if (alert.code === "A2_孤立卡过多") {
       const sample = alert.nodeIds.map((id) => byId.get(id)).find((n) => n && n.type === "text");
-      push(alert, `有 ${alert.nodeIds.length} 张卡没接线。原文「${clip(sample?.text || "", 40)}」——它是这轮要用的证据，还是可以先折进抽屉？`, alert.nodeIds);
+      push(alert, `有 ${alert.nodeIds.length} 张卡没接线。原文「${clip(sample?.text || "", 40)}」——它是这轮要用的证据，还是早先试过的岔路？`, alert.nodeIds);
     } else if (alert.code === "A3_单卡超300字") {
       const longest = alert.nodeIds.map((id) => byId.get(id)).filter(Boolean)
         .sort((a, b) => String(b.text || "").length - String(a.text || "").length)[0];
@@ -249,7 +249,7 @@ function buildQuestions(alerts, cards) {
       push(alert, `当前有 ${alert.nodeIds.length} 张前沿卡同时待定。原文「${clip(sample?.text || "", 40)}」——先拍哪一张，下游才动得了？`, alert.nodeIds);
     } else if (alert.code === "A6_抽屉过浅") {
       const sample = alert.nodeIds.map((id) => byId.get(id)).find((n) => n && n.type === "text");
-      push(alert, `画布上的卡已经不少，大半还摊在主视野。原文「${clip(sample?.text || "", 40)}」——哪几张可以先折进抽屉？`, alert.nodeIds);
+      push(alert, `画布上的卡已经不少，大半还摊在主视野。原文「${clip(sample?.text || "", 40)}」——哪几张更像早先试过的岔路？`, alert.nodeIds);
     }
   }
   return out.slice(0, 3);

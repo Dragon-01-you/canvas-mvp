@@ -15,6 +15,7 @@ import {
   createEmptyMeta,
   newId,
   planAddToStack,
+  planPackGroupToFolder,
   planRemoveFromStack,
   planStack,
   planUnstack,
@@ -29,6 +30,7 @@ import {
   computeAncestorSpotlight,
   estimateHeight,
   remapStackEdges,
+  nodeTitleOf,
   sideOfHandle,
   sourceHandleId,
   targetHandleId,
@@ -52,7 +54,7 @@ import { TopLeft, TopRight } from "./Chrome.jsx";
 import { Dock } from "./Dock.jsx";
 import { FileMenu } from "./FileMenu.jsx";
 import { DetectivePop } from "./DetectivePop.jsx";
-import { DraftDrawer } from "./DraftDrawer.jsx";
+import { AskAiBar } from "./AskAiBar.jsx";
 import { CloseoutModal } from "./CloseoutModal.jsx";
 import { PERMISSION_LABEL } from "./labels.js";
 import { copyOf } from "./home-copy.js";
@@ -65,9 +67,21 @@ const EDGE_TYPES = { pill: PillEdge };
 const SAVE_DEBOUNCE_MS = 700;
 /** 窄栏阈值：宿主右栏 480px 与常见窄窗统一按 560px 收窄。 */
 const NARROW_MAX = 560;
-const DRAFT_DRAWER_LABEL = "已折起｜暂存";
 const BG_PATTERN_KEY = "cmv-bg-pattern";
+const VIEWPORT_KEY_PREFIX = "cmv-viewport:";
 const PASTE_STEP = 32;
+/** 能直接拖进工作区 assets/ 的文件：图片、短视频、PDF、文本与数据。 */
+const IMPORTABLE_RE = /\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|pdf|md|markdown|txt|sql|json|csv|py|js|mjs|jsx|ts|tsx|html|css|log|ya?ml)$/i;
+const MIME_EXT = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/svg+xml": "svg",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+};
 
 function clone(value) {
   try {
@@ -88,6 +102,42 @@ function readBgPattern() {
     return localStorage.getItem(BG_PATTERN_KEY) === "plain" ? "plain" : "dots";
   } catch {
     return "dots";
+  }
+}
+
+/** 视口记忆：只记非演示、非夹具的真实画布路径，重开时优先还原上次的平移与缩放。 */
+function isViewportPersistable(canvasPath) {
+  const path = String(canvasPath || "");
+  if (!path) return false;
+  if (/演示|夹具|fixture/i.test(path)) return false;
+  return true;
+}
+
+function readSavedViewport(canvasPath) {
+  if (!isViewportPersistable(canvasPath)) return null;
+  try {
+    const raw = JSON.parse(localStorage.getItem(VIEWPORT_KEY_PREFIX + canvasPath) || "null");
+    if (!raw) return null;
+    const x = Number(raw.x);
+    const y = Number(raw.y);
+    const zoom = Number(raw.zoom);
+    if (![x, y, zoom].every(Number.isFinite) || zoom <= 0) return null;
+    return { x, y, zoom: Math.min(2, Math.max(0.12, zoom)) };
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeSavedViewport(canvasPath, viewport) {
+  if (!isViewportPersistable(canvasPath) || !viewport) return;
+  try {
+    localStorage.setItem(VIEWPORT_KEY_PREFIX + canvasPath, JSON.stringify({
+      x: Number(viewport.x) || 0,
+      y: Number(viewport.y) || 0,
+      zoom: Number(viewport.zoom) || 1,
+    }));
+  } catch (err) {
+    // 无本地存储时只是不记视口，不影响画布。
   }
 }
 
@@ -336,9 +386,10 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   const [showFiles, setShowFiles] = useState(false);
   const [canvases, setCanvases] = useState([]);
   const [showDetective, setShowDetective] = useState(false);
-  const [showDrawer, setShowDrawer] = useState(false);
-  const [drawerQuery, setDrawerQuery] = useState("");
   const [spotlightId, setSpotlightId] = useState("");
+  // 问 AI 的指针：只记 nodeId 与标题，正文由桥按 id 取，避免把整张画布塞进提示词。
+  const [askFor, setAskFor] = useState(null);
+  const [asking, setAsking] = useState(false);
   const [showCloseout, setShowCloseout] = useState(false);
   const [pairedCard, setPairedCard] = useState(null);
   const [narrow, setNarrow] = useState(() => (
@@ -359,6 +410,14 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   // 牌堆摊开与居中纸面都只是视野态：不换路由，也不重排背后画布。
   const [expandedStackId, setExpandedStackId] = useState("");
   const [sheetId, setSheetId] = useState("");
+  // 搜索命中文件夹内部成员时，浮纸面滚动到对应那张并加一道柔和橙框。
+  const [highlightedMemberId, setHighlightedMemberId] = useState("");
+  // 自由画笔：工具态在 key 前缀之外单列，颜色三选一；视口同步给 SVG 叠加层。
+  const [penColor, setPenColor] = useState("#BC5215");
+  const [penViewport, setPenViewport] = useState({ x: 0, y: 0, zoom: 1 });
+  const [penDraft, setPenDraft] = useState(null);
+  // 拖动卡片时指针悬停的文件夹：用于落点高亮与松手收纳。
+  const [dropStackId, setDropStackId] = useState("");
 
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
@@ -370,15 +429,27 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   const saveTimer = useRef(null);
   const toastTimer = useRef(null);
   const zoomRef = useRef(100);
+  const viewportRef = useRef({ x: 0, y: 0, zoom: 1 });
+  const viewportSaveTimer = useRef(null);
   const bootLoadedRef = useRef(false);
   const undoRef = useRef([]);
   const redoRef = useRef([]);
   const toolRef = useRef(tool);
   const spaceToolRef = useRef("");
   const clipboardRef = useRef([]);
+  // 系统剪贴板两条通道（按键与粘贴事件）有时同时到：用时间戳去重，避免同一张素材落两份。
+  const pasteBoardAtRef = useRef(0);
+  const pasteHandledAtRef = useRef(0);
   const searchInputRef = useRef(null);
   const searchQueryRef = useRef("");
   const searchIndexRef = useRef(0);
+  // 正在整组拖动的分组：起拖时记下框内成员，拖动期间跟着一起挪。
+  const groupDragRef = useRef(null);
+  // 手绘笔画进行中的草稿与橡皮按压状态：用 ref 给指针事件实时读写。
+  const penDraftRef = useRef(null);
+  const erasingRef = useRef(false);
+  const penOverlayRef = useRef(null);
+  const penColorRef = useRef(penColor);
 
   nodesRef.current = nodes;
   edgesRef.current = edges;
@@ -386,6 +457,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   docRef.current = docInfo;
   modeRef.current = mode;
   toolRef.current = tool;
+  penColorRef.current = penColor;
   searchQueryRef.current = searchQuery;
   searchIndexRef.current = searchIndex;
 
@@ -459,11 +531,42 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     return tier;
   }
 
-  /** 程序化取景（fitView / setViewport）之后回读真实 zoom 再同步一次。 */
+  /** 程序化取景（fitView / setViewport / setCenter）之后回读真实 zoom 与视口再同步一次。 */
   function syncZoomFromFlow() {
     const inst = fitRef.current;
     if (!inst || typeof inst.getZoom !== "function") return;
     syncZoomUi(inst.getZoom());
+    if (typeof inst.getViewport === "function") {
+      const vp = inst.getViewport();
+      if (vp && Number.isFinite(vp.x) && Number.isFinite(vp.y) && Number.isFinite(vp.zoom)) {
+        const nextViewport = { x: Number(vp.x), y: Number(vp.y), zoom: Math.min(2, Math.max(0.12, Number(vp.zoom) || 1)) };
+        viewportRef.current = nextViewport;
+        setPenViewport((prev) => (
+          prev.x === nextViewport.x && prev.y === nextViewport.y && prev.zoom === nextViewport.zoom
+            ? prev
+            : nextViewport
+        ));
+      }
+    }
+  }
+
+  /** 画布测量落定后再回读一次：双请求动画帧确保 --scale 与三档类名绝不失同步。 */
+  function syncZoomAfterPaint() {
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      syncZoomFromFlow();
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        syncZoomFromFlow();
+      });
+    });
+  }
+
+  /** 把当前视口记到本地存储：仅真实画布、仅在实时模式，演示与夹具一律不记。 */
+  function saveViewportNow() {
+    if (modeRef.current !== "live") return;
+    writeSavedViewport(docRef.current.canvasPath, viewportRef.current);
   }
 
   function snapshot() {
@@ -570,6 +673,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     applyLocal({ nodes: seed.nodes, edges: seed.edges }, seed.meta, path);
     setMode("standalone");
     setSaveState("standalone");
+    viewportRef.current = { x: 0, y: 0, zoom: 1 };
     requestHome();
   }
 
@@ -579,7 +683,38 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     setTimeout(() => {
       fitRef.current?.fitView({ padding, duration: 0, maxZoom: 1 });
       syncZoomFromFlow();
+      syncZoomAfterPaint();
     }, delay);
+  }
+
+  /** 还原记忆里的视口并立刻同步 --scale 与三档类名。 */
+  function restoreViewport(viewport, delay = 90) {
+    if (!viewport) return;
+    viewportRef.current = { x: viewport.x, y: viewport.y, zoom: viewport.zoom };
+    setTimeout(() => {
+      const inst = fitRef.current;
+      if (!inst) return;
+      inst.setViewport(viewport, { duration: 0 });
+      syncZoomFromFlow();
+      syncZoomAfterPaint();
+    }, delay);
+  }
+
+  /** 全览：动画结束后同样回读一次真实缩放，顶栏百分比与标题档位不失真。 */
+  function fitAll() {
+    fitRef.current?.fitView({ padding: narrow ? 0.18 : 0.3, duration: 300 });
+    setTimeout(() => {
+      syncZoomFromFlow();
+      syncZoomAfterPaint();
+    }, 330);
+  }
+
+  function resetZoom() {
+    fitRef.current?.zoomTo(1, { duration: 220 });
+    setTimeout(() => {
+      syncZoomFromFlow();
+      syncZoomAfterPaint();
+    }, 260);
   }
 
   /**
@@ -594,8 +729,11 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       const cards = nodesRef.current.filter((node) => node.type !== "frame" && !node.hidden);
       const anchor = cards.find((node) => (metaRef.current.nodesMeta[node.id] || {}).role === "anchor") || cards[0];
       if (!anchor) {
-        inst.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 0 });
+        const homeViewport = { x: 0, y: 0, zoom: 1 };
+        inst.setViewport(homeViewport, { duration: 0 });
+        viewportRef.current = { ...homeViewport };
         syncZoomFromFlow();
+        syncZoomAfterPaint();
         return;
       }
       const size = sizeOf(anchor);
@@ -606,12 +744,15 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       const zoom = isNarrow ? Number(readable.toFixed(2)) : 1;
       const left = isNarrow ? 24 : 72;
       const top = isNarrow ? 116 : 84;
-      inst.setViewport({
+      const homeViewport = {
         x: Math.round(left - anchor.position.x * zoom),
         y: Math.round(top - anchor.position.y * zoom),
         zoom,
-      }, { duration: 0 });
+      };
+      inst.setViewport(homeViewport, { duration: 0 });
+      viewportRef.current = { ...homeViewport };
       syncZoomFromFlow();
+      syncZoomAfterPaint();
     }, delay);
   }
 
@@ -638,6 +779,10 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       canvasPath: (result && result.canvasPath) || docRef.current.canvasPath,
       mtimeMs: Number(result && result.mtimeMs) || 0,
     };
+    // 换画布前先把上一张真实画布的视口记下来，回来时还能落到原处。
+    if (docRef.current.canvasPath && docRef.current.canvasPath !== nextDoc.canvasPath) {
+      saveViewportNow();
+    }
     docRef.current = nextDoc;
     setDocInfo(nextDoc);
     // 服务端读取画布时顺手带回配对知识卡：零额外请求就能判断首收还是修订。
@@ -663,10 +808,18 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       setHistTick((n) => n + 1);
     }
     // 牌堆成叠、拆叠、叠入会顺手刷一遍盘面：默认取景与视野复位会把人的上下文拉走，这类刷新显式跳过。
-    if (options.skipFit) return;
+    if (options.skipFit) {
+      syncZoomAfterPaint();
+      return;
+    }
     setExpandedStackId("");
     setSheetId("");
-    requestFit();
+    // 重开同一张真实画布优先还原上次视口并同步 --scale；没有记忆或新建起手才走取景兜底。
+    const savedViewport = !seeded && options.restoreViewport !== false
+      ? readSavedViewport(nextDoc.canvasPath)
+      : null;
+    if (savedViewport) restoreViewport(savedViewport, 90);
+    else requestFit();
     if (seeded) {
       // 单锚点起手要落盘：这是新建画布的唯一默认内容。
       requestHome(120);
@@ -765,21 +918,22 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
 
   function updateText(nodeId, text) {
     pushHistory();
-    // 手拉定过高度的卡不再跟正文走：只有没锁高的卡才按内容重算高度。
-    const entry = (metaRef.current.nodesMeta || {})[nodeId] || {};
-    const heightLocked = entry.heightLocked === true;
     // 上游一改，直接下游立刻亮角标：不等人自己想起来「上面那行字变过」。
     const downstream = edgesRef.current
       .filter((edge) => edge.source === nodeId && edge.target !== nodeId)
       .map((edge) => edge.target);
     setNodes((prev) => prev.map((node) => {
       if (node.id === nodeId) {
-        const width = Number(node.width || node.style?.width) || 360;
         const next = { ...node, data: { ...node.data, text } };
-        if (heightLocked) return next;
-        const height = Math.max(CARD_HEIGHT_MIN, Math.min(CARD_HEIGHT_MAX, estimateHeight(text, width)));
-        next.style = { ...node.style, height };
-        next.height = height;
+        // 保存正文绝不重算已有节点的高度：卡片保持当前已排版的宽高，不会突然撑高压住邻居。
+        // 只有缺高（从未排版过）的节点才给一个安全兜底高度。
+        const currentHeight = Number(node.height || node.style?.height);
+        if (!Number.isFinite(currentHeight) || currentHeight <= 0) {
+          const width = Number(node.width || node.style?.width) || 360;
+          const height = Math.max(CARD_HEIGHT_MIN, Math.min(CARD_HEIGHT_MAX, estimateHeight(text, width)));
+          next.style = { ...node.style, height };
+          next.height = height;
+        }
         return next;
       }
       if (downstream.includes(node.id)) {
@@ -787,13 +941,88 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       }
       return node;
     }));
-    if (downstream.length) {
-      setMeta((prev) => {
-        const nodesMeta = { ...prev.nodesMeta };
-        for (const id of downstream) nodesMeta[id] = { ...(nodesMeta[id] || {}), stale: true };
-        return { ...prev, nodesMeta };
-      });
+    setMeta((prev) => {
+      const nodesMeta = { ...prev.nodesMeta };
+      // 本人经界面改了正文：记上 humanEdited，机器人之后不得静默覆盖。
+      nodesMeta[nodeId] = { ...(nodesMeta[nodeId] || {}), humanEdited: true };
+      for (const id of downstream) nodesMeta[id] = { ...(nodesMeta[id] || {}), stale: true };
+      return { ...prev, nodesMeta };
+    });
+    markDirty();
+  }
+
+  /** 按需手动适配内容高度：只在人点「适配内容高度」时改这一张卡，保存正文从不自动撑高。 */
+  function fitNodeHeight(nodeId) {
+    const node = nodesRef.current.find((item) => item.id === nodeId);
+    if (!node) return;
+    if (isLockedId(nodeId)) {
+      notify("这张卡已锁定：先解锁再适配高度");
+      return;
     }
+    const width = Math.max(240, Math.min(760, Number(node.width || node.style?.width) || 360));
+    const text = String(node.data?.text || "");
+    const height = Math.max(CARD_HEIGHT_MIN, Math.min(CARD_HEIGHT_MAX, estimateHeight(text, width)));
+    pushHistory();
+    setNodes((prev) => prev.map((item) => (
+      item.id === nodeId
+        ? {
+          ...item,
+          height,
+          style: { ...item.style, height },
+          data: { ...item.data, heightLocked: true },
+        }
+        : item
+    )));
+    setMeta((prev) => ({
+      ...prev,
+      nodesMeta: {
+        ...prev.nodesMeta,
+        [nodeId]: { ...(prev.nodesMeta[nodeId] || {}), heightLocked: true },
+      },
+    }));
+    markDirty();
+    notify(`已按内容适配高度：${height}（只改这一张卡，不会压到邻居）`);
+  }
+
+  /**
+   * 改标题：单行标题只落 .meta.json，.canvas 里仍是那段纯正文。
+   * 老卡没有独立标题时，若首行是 # 标题行，改名后把它挪进侧车，避免同一句话念两遍。
+   */
+  function updateTitle(nodeId, nextTitle) {
+    const node = nodesRef.current.find((item) => item.id === nodeId);
+    if (!node) return;
+    const entry = (metaRef.current.nodesMeta || {})[nodeId] || {};
+    if (entry.locked === true) {
+      notify("这张卡已锁定：先解锁再改标题");
+      return;
+    }
+    const value = String(nextTitle || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const hadTitle = Boolean(String(entry.title || "").trim());
+    if (value === String(entry.title || "") && value === String(node.data?.title || "")) return;
+    pushHistory();
+    let text = String(node.data?.text || "");
+    if (value && !hadTitle) {
+      // 老卡首行在当标题念。只有明确的 # 标题行才挪进侧车，避免标题与正文念两遍；
+      // 纯正文首行一个字都不删，改名后它继续留在正文里。
+      const lines = text.split("\n");
+      const idx = lines.findIndex((line) => line.trim());
+      if (idx >= 0 && /^#+\s/.test(lines[idx].trim())) {
+        text = lines.slice(idx + 1).join("\n").replace(/^\n+/, "");
+      }
+    }
+    setNodes((prev) => prev.map((item) => (
+      item.id === nodeId
+        ? { ...item, data: { ...item.data, title: value, text } }
+        : item
+    )));
+    setMeta((prev) => {
+      const nodesMeta = { ...prev.nodesMeta };
+      const next = { ...(nodesMeta[nodeId] || {}), humanEdited: true };
+      if (value) next.title = value;
+      else delete next.title;
+      nodesMeta[nodeId] = next;
+      return { ...prev, nodesMeta };
+    });
     markDirty();
   }
 
@@ -987,7 +1216,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     if (custom) return custom;
     const first = members[0];
     const text = first ? String(first.data?.text || first.data?.label || first.data?.file || "") : "";
-    return stackTitleOf(titleOf(text, 26)) || "未命名牌堆";
+    return stackTitleOf(titleOf(text, 26)) || "未命名文件夹";
   }
 
   /** 目标叠当前是否锁着：叠代表或任一成员上锁，都算整叠被锁。 */
@@ -998,6 +1227,14 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     return (Array.isArray(entry.memberIds) ? entry.memberIds : []).some((id) => metaNow[id] && metaNow[id].locked === true);
   }
 
+  /** 问题卡身份判定：元数据或节点数据里认出 problem 角色。 */
+  function isProblemId(nodeId) {
+    const entry = (metaRef.current.nodesMeta || {})[nodeId] || {};
+    if (entry.role === "problem") return true;
+    const node = nodesRef.current.find((item) => item.id === nodeId);
+    return Boolean(node && node.data && node.data.role === "problem");
+  }
+
   /** 多选拢成一叠：本地落同一套计划，一次写盘就能看到收起态的牌堆卡。 */
   function stackSelection(rawIds, wantedTitle) {
     const ids = [...new Set((Array.isArray(rawIds) ? rawIds : []).filter(Boolean))];
@@ -1006,15 +1243,21 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       .filter((node) => node && node.type !== "frame" && node.type !== "stack");
     const locked = picked.filter((node) => isLockedId(node.id));
     if (locked.length) {
-      notify(`选中有 ${locked.length} 张已锁定：先解锁再拢成一叠`);
+      notify(`选中有 ${locked.length} 张已锁定：先解锁再收成文件夹`);
       return { ok: false, reason: "locked" };
     }
+    // 问题卡是画布起点锚点：受保护，不可误进普通文件夹。
+    const guarded = picked.filter((node) => isProblemId(node.id));
+    if (guarded.length) {
+      notify("问题卡是画布锚点：受保护，不可误进普通文件夹");
+      return { ok: false, reason: "problem" };
+    }
     if (picked.length < 2) {
-      notify(picked.length ? "拢成一叠至少要 2 张未锁定的卡" : "先选 2 张及以上非分组的卡");
+      notify(picked.length ? "收成文件夹至少要 2 张未锁定的卡" : "先选 2 张及以上非分组的卡");
       return { ok: false, reason: "few" };
     }
     if (saveState === "conflict") {
-      notify("还有一次写盘冲突没处理：先重新载入再拢叠");
+      notify("还有一次写盘冲突没处理：先重新载入再收成文件夹");
       return { ok: false, reason: "conflict" };
     }
     const canvasNow = toCanvas(nodesRef.current, edgesRef.current);
@@ -1048,7 +1291,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       data: {
         stackTitle: plan.title || title,
         memberIds: plan.memberIds,
-        memberTitles: picked.map((node) => titleOf(node.data?.text || node.data?.label || node.data?.file || "")),
+        memberTitles: picked.map((node) => nodeTitleOf(node, meta.nodesMeta[node.id])),
         collapsed: true,
         fanLayout: "grid",
         locked: false,
@@ -1069,8 +1312,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     });
     markDirty();
     notify(modeRef.current === "live"
-      ? `已拢成「${plan.title || title}」：${picked.length} 张卡收成一叠，原坐标与连线都留着`
-      : `独立预览：已拢成「${plan.title || title}」（只留视野态，不写盘）`);
+      ? `已收成「${plan.title || title}」：${picked.length} 张卡收进一个文件夹，原坐标与连线都留着`
+      : `独立预览：已收成「${plan.title || title}」（只留视野态，不写盘）`);
     return { ok: true, stackId: plan.stackId };
   }
 
@@ -1079,8 +1322,12 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const node = nodesRef.current.find((item) => item.id === nodeId);
     if (!node || !nodeId || !stackId || nodeId === stackId) return { ok: false, reason: "invalid" };
     if (isLockedId(nodeId) || stackLocked(stackId)) {
-      notify("这张卡或这一叠已锁定：先解锁再叠入");
+      notify("这张卡或这个文件夹已锁定：先解锁再收进去");
       return { ok: false, reason: "locked" };
+    }
+    if (isProblemId(nodeId)) {
+      notify("问题卡是画布锚点：受保护，不可误进普通文件夹");
+      return { ok: false, reason: "problem" };
     }
     let nextMeta;
     try {
@@ -1112,55 +1359,78 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
         return { ok: false, reason: "server" };
       }
     }
-    pushHistory();
+    if (!options.silentHistory) pushHistory();
     // 成员留在内存节点数组里、靠 applyStackMeta 隐藏与收束连线，原地保存绝不丢坐标。
     setMeta({ ...metaRef.current, nodesMeta: nextMeta });
     markDirty();
-    notify(modeRef.current === "live"
-      ? "已叠入：这张卡的原坐标先记在归位参照里，移出时会回到原处"
-      : "独立预览：已叠入（只留视野态，不写盘）");
+    if (!options.silentNotify) {
+      notify(modeRef.current === "live"
+        ? "已收进文件夹：这张卡的原坐标先记在归位参照里，移出时会回到原处"
+        : "独立预览：已收进文件夹（只留视野态，不写盘）");
+    }
     return { ok: true };
   }
 
-  async function removeFromStack(nodeId, stackId) {
+  async function removeFromStack(nodeId, stackId, dropPos) {
     const metaNow = metaRef.current.nodesMeta || {};
     const entry = metaNow[stackId] || {};
     if (!entry.memberIds || !entry.memberIds.includes(nodeId)) return;
     if (isLockedId(nodeId) || entry.locked === true) {
-      notify("这张卡或这一叠已锁定：先解锁再移出");
+      notify("这张卡或这个文件夹已锁定：先解锁再移出");
       return;
     }
     let plan;
     try {
-      plan = planRemoveFromStack(toCanvas(nodesRef.current, edgesRef.current), metaRef.current, { stackId, nodeId });
+      plan = planRemoveFromStack(toCanvas(nodesRef.current, edgesRef.current), metaRef.current, {
+        stackId,
+        nodeId,
+        dropPos,
+      });
     } catch (err) {
       notify(err && err.message ? err.message : String(err));
       return;
     }
     pushHistory();
     const origin = metaNow[nodeId] && metaNow[nodeId].originPos;
-    setNodes((prev) => prev.map((item) => (
-      item.id === nodeId && origin
-        ? {
-          ...item,
-          position: { x: origin.x, y: origin.y },
-          style: { ...item.style, width: origin.width, height: origin.height },
-          width: origin.width,
-          height: origin.height,
-        }
-        : item
-    )));
+    // 图形化拖出时落点优先：直接放到松手处（8px 栅格）；只有没带落点才回退旧坐标。
+    const targetPos = plan.dropPos
+      ? { x: snap8(plan.dropPos.x), y: snap8(plan.dropPos.y) }
+      : null;
+    setNodes((prev) => {
+      const removed = new Set(plan.removedNodeIds || []);
+      return prev
+        .filter((item) => !removed.has(item.id))
+        .map((item) => {
+          if (item.id !== nodeId) return item;
+          if (targetPos) return { ...item, position: targetPos };
+          if (origin) {
+            return {
+              ...item,
+              position: { x: origin.x, y: origin.y },
+              style: { ...item.style, width: origin.width, height: origin.height },
+              width: origin.width,
+              height: origin.height,
+            };
+          }
+          return item;
+        });
+    });
+    setEdges((prev) => prev.filter((edge) => !(plan.removedNodeIds || []).includes(edge.source) && !(plan.removedNodeIds || []).includes(edge.target)));
     setMeta({ ...metaRef.current, nodesMeta: plan.nodesMeta });
     markDirty();
-    if (plan.memberIds.length < 2) setExpandedStackId("");
-    notify(origin ? "已移出牌堆：回到它原来的坐标" : "已移出牌堆");
+    if (!plan.memberIds.length) setExpandedStackId("");
+    if (targetPos) {
+      notify("已移出文件夹：落到你松手的位置");
+    } else {
+      notify(origin ? "已移出文件夹：回到它原来的坐标" : "已移出文件夹");
+    }
   }
 
   async function unstack(stackId) {
     const entry = (metaRef.current.nodesMeta || {})[stackId];
     if (!entry || entry.role !== "stack") return;
     if (stackLocked(stackId)) {
-      notify("这一叠里有锁定的卡：先解锁再拆散");
+      notify("这个文件夹里有锁定的卡：先解锁再拆散");
       return;
     }
     let plan;
@@ -1174,10 +1444,15 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     // 拆叠只删代表卡与成员标记：原来的坐标、宽高和连线从头到尾没动过，原地无损复原。
     setNodes((prev) => prev.filter((item) => !plan.removedNodeIds.includes(item.id)));
     setEdges((prev) => prev.filter((edge) => edge.source !== stackId && edge.target !== stackId));
-    setMeta({ ...metaRef.current, nodesMeta: plan.nodesMeta });
+    setMeta({
+      ...metaRef.current,
+      nodesMeta: plan.nodesMeta,
+      annotations: Array.isArray(plan.annotations) ? plan.annotations : metaRef.current.annotations,
+    });
     setExpandedStackId("");
+    setHighlightedMemberId("");
     markDirty();
-    notify(`${plan.memberIds.length} 张卡已摊回原位：原坐标与连线一条没动`);
+    notify(`${plan.memberIds.length} 张卡与笔迹已摊回原位：原坐标与连线一条没动`);
   }
 
   function setStackLayout(stackId, layout) {
@@ -1195,10 +1470,93 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   function expandStack(stackId) {
     if (!stackId) return;
     setExpandedStackId((prev) => (prev === stackId ? "" : stackId));
+    setHighlightedMemberId("");
   }
 
   function collapseStack() {
     setExpandedStackId("");
+    setHighlightedMemberId("");
+  }
+
+  /**
+   * 分组一键收成文件夹：卡片、图片、文件与分组范围内的手绘笔画一并收进代表卡，
+   * 原分组外框退场；成员原生坐标与连线由 remapStackEdges 在渲染层收束，不丢数据。
+   */
+  function packGroupToFolder(groupId) {
+    if (!groupId) return { ok: false, reason: "invalid" };
+    if (saveState === "conflict") {
+      notify("还有一次写盘冲突没处理：先重新载入再收成文件夹");
+      return { ok: false, reason: "conflict" };
+    }
+    let plan;
+    try {
+      plan = planPackGroupToFolder(toCanvas(nodesRef.current, edgesRef.current), metaRef.current, { groupId });
+    } catch (err) {
+      notify(err && err.message ? err.message : String(err));
+      return { ok: false, reason: "plan" };
+    }
+    pushHistory();
+    const repSpec = plan.nodes[0] || {};
+    const repW = Number(repSpec.width || 320) || 320;
+    const repH = Number(repSpec.height || 200) || 200;
+    const rep = {
+      id: plan.stackId,
+      type: "stack",
+      position: {
+        x: Number.isFinite(repSpec.x) ? repSpec.x : 0,
+        y: Number.isFinite(repSpec.y) ? repSpec.y : 0,
+      },
+      style: { width: repW, height: repH },
+      width: repW,
+      height: repH,
+      selected: false,
+      data: {
+        stackTitle: plan.title,
+        memberIds: plan.memberIds,
+        collapsed: true,
+        fanLayout: "grid",
+        locked: false,
+        color: "",
+      },
+    };
+    const removed = new Set(plan.removedNodeIds || []);
+    const claimed = new Set(plan.memberIds || []);
+    setNodes((prev) => [
+      ...prev
+        .filter((item) => !removed.has(item.id))
+        .map((item) => (claimed.has(item.id) ? { ...item, selected: false } : item)),
+      rep,
+    ]);
+    // 分组外框与它身上的连线退场；成员连线原样保留，由 remapStackEdges 收束到文件夹代表。
+    setEdges((prev) => prev.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)));
+    setMeta({
+      ...metaRef.current,
+      nodesMeta: plan.nodesMeta,
+      annotations: plan.annotations,
+    });
+    markDirty();
+    notify(modeRef.current === "live"
+      ? `已收成文件夹「${plan.title}」：${plan.memberIds.length} 项内容${plan.packedAnnotationIds.length ? ` + ${plan.packedAnnotationIds.length} 笔手绘` : ""}，原坐标与连线都留着`
+      : `独立预览：已收成文件夹「${plan.title}」（只留视野态，不写盘）`);
+    return { ok: true, stackId: plan.stackId };
+  }
+
+  /** 指针下方的文件夹节点：拖动中的卡可能盖住指针，先命中元素再按矩形兜底。 */
+  function stackIdUnderPointer(clientX, clientY, draggedId) {
+    if (typeof document === "undefined" || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return "";
+    const hit = document.elementFromPoint(clientX, clientY)?.closest?.(".react-flow__node-stack");
+    if (hit) {
+      const id = String(hit.getAttribute("data-id") || "");
+      if (id && id !== draggedId) return id;
+    }
+    const stackEls = document.querySelectorAll(".react-flow__node-stack");
+    for (const el of stackEls) {
+      const id = String(el.getAttribute("data-id") || "");
+      if (!id || id === draggedId) continue;
+      const rect = el.getBoundingClientRect();
+      if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) return id;
+    }
+    return "";
   }
 
   function openSheet(nodeId) {
@@ -1218,11 +1576,68 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     updateText(nodeId, text);
   }
 
-  /** 拖放叠入：松手位置落在收起态牌堆外扩 8px 的热区里才认，不相干的拖动一律放过。 */
+  /**
+   * 分组拖动：起拖时先认下框里有哪些卡，整组一起挪。
+   * 只改坐标，不动归属与尺寸，也不写 foldedGroupId 之类的关联字段。
+   */
+  function handleNodeDragStart(event, node) {
+    if (!node || node.type !== "frame") {
+      groupDragRef.current = null;
+      return;
+    }
+    const box = { position: node.position, ...sizeOf(node) };
+    // 锁卡不跟着走：锁卡的坐标一变，整张画布保存会被服务端按下不落盘。
+    const childIds = nodesRef.current
+      .filter((item) => (
+        item.type !== "frame"
+        && item.id !== node.id
+        && !isLockedId(item.id)
+        && centerInsideBox(item, box)
+      ))
+      .map((item) => item.id);
+    groupDragRef.current = { id: node.id, childIds: new Set(childIds) };
+  }
+
+  /** 拖卡过程实时探指针下方的文件夹：只做高亮，不改任何数据。 */
+  function handleNodeDrag(event, node) {
+    if (!node || !node.id || node.type === "stack" || node.type === "frame"
+      || isProblemId(node.id) || isLockedId(node.id)) {
+      setDropStackId((prev) => (prev ? "" : prev));
+      return;
+    }
+    const cx = event && Number.isFinite(event.clientX) ? event.clientX : NaN;
+    const cy = event && Number.isFinite(event.clientY) ? event.clientY : NaN;
+    const hit = stackIdUnderPointer(cx, cy, node.id);
+    let next = "";
+    if (hit) {
+      const entry = (metaRef.current.nodesMeta || {})[hit];
+      if (entry && entry.role === "stack" && entry.collapsed !== false
+        && !(Array.isArray(entry.memberIds) && entry.memberIds.includes(node.id))) {
+        next = hit;
+      }
+    }
+    setDropStackId((prev) => (prev === next ? prev : next));
+  }
+
+  /** 拖放叠入：松手位置落在收起态文件夹（外扩 8px 热区）里才认，问题卡与锁卡绝不误收。 */
   function handleNodeDragStop(event, node) {
-    if (!node || !node.id || node.type === "stack") return;
-    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".react-flow__node-stack");
-    const stackId = target ? String(target.getAttribute("data-id") || "") : "";
+    const group = groupDragRef.current;
+    groupDragRef.current = null;
+    setDropStackId("");
+    if (node && node.type === "frame" && group && group.id === node.id) {
+      // 整组拖完：分组与随行成员都记 humanEdited，坐标随防抖写盘。
+      setMeta((prev) => {
+        const nodesMeta = { ...prev.nodesMeta };
+        for (const id of [node.id, ...group.childIds]) {
+          nodesMeta[id] = { ...(nodesMeta[id] || {}), humanEdited: true };
+        }
+        return { ...prev, nodesMeta };
+      });
+      markDirty();
+    }
+    if (!node || !node.id || node.type === "stack" || node.type === "frame") return;
+    if (isProblemId(node.id)) return;
+    const stackId = stackIdUnderPointer(event.clientX, event.clientY, node.id);
     if (!stackId || stackId === node.id) return;
     const entry = (metaRef.current.nodesMeta || {})[stackId];
     if (!entry || entry.role !== "stack" || entry.collapsed === false) return;
@@ -1266,10 +1681,10 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     setEdgeEdit({ id: edgeId, nonce: Date.now() });
   }
 
-  async function readAsset(filePath) {
-    if (modeRef.current !== "live") return null;
+  async function readAsset(filePath, options) {
+    if (modeRef.current !== "live" && !(bridge && bridge.httpMode)) return null;
     try {
-      return await bridge.readVaultAsset(filePath);
+      return await bridge.readVaultAsset(filePath, options);
     } catch {
       return null;
     }
@@ -1291,23 +1706,31 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
-  function addCard(flowPos, role = "card") {
+  function addCard(flowPos, role = "card", options = {}) {
     const id = newId();
     const pos = flowPos || { x: 120, y: 120 };
+    const width = role === "problem" ? 380 : 320;
+    const height = role === "problem" ? 200 : 180;
     pushHistory();
     setNodes((prev) => [...prev, {
       id,
       type: "card",
       position: { x: snap8(pos.x), y: snap8(pos.y) },
-      style: { width: 320, height: 180 },
-      data: { text: "", role, locked: false, proposal: null },
+      style: { width, height },
+      data: {
+        text: "",
+        role,
+        locked: false,
+        proposal: null,
+        autoFocus: options.autoFocus || undefined,
+      },
     }]);
     setMeta((prev) => ({
       ...prev,
       nodesMeta: { ...prev.nodesMeta, [id]: { role, locked: false, archiveTier: "open" } },
     }));
     markDirty();
-    setTimeout(() => selectNode(id), 60);
+    // 绝不调用 selectNode：新卡就在光标处原地出现并聚焦输入框，绝不把视口拉飞或放大到 115%。
   }
 
   function addGroup(flowPos) {
@@ -1319,23 +1742,24 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       type: "frame",
       position: { x: snap8(pos.x), y: snap8(pos.y) },
       style: { width: 520, height: 420 },
-      draggable: false,
-      selectable: false,
-      data: { label: "新分组", folded: false },
+      data: { label: "新分组" },
     }]);
     setMeta((prev) => ({
       ...prev,
       nodesMeta: { ...prev.nodesMeta, [id]: { archiveTier: "open" } },
     }));
     markDirty();
-    notify("分组画框已放好：把草稿卡拖进去就行");
+    notify("分组容器已放好：往里拖卡，拖框时空心处整组一起走");
   }
 
-  async function importDropped(file, flowPos) {
-    if (modeRef.current !== "live") {
-      notify("独立预览：拖入素材要等接上宿主才会落盘");
-      return;
+  /** 拖入外部文件统一入口：落在文件夹上时导入完直接收进该文件夹；返回新节点 { id, node }。 */
+  async function importDropped(file, flowPos, options = {}) {
+    const canWrite = modeRef.current === "live" || Boolean(bridge && bridge.httpMode);
+    if (!canWrite) {
+      notify("独立预览：拖入素材要接上宿主或 npm run standalone 才会落盘");
+      return null;
     }
+    const stackId = options && options.stackId ? String(options.stackId) : "";
     try {
       const base64 = await fileToBase64(file);
       const imported = await bridge.importAsset({
@@ -1345,149 +1769,100 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
         canvasPath: docRef.current.canvasPath,
       });
       if (!imported || !imported.filePath) throw new Error("导入没有返回路径");
-      const caption = imported.filePath.split("/").pop();
-      if (imported.kind === "pdf") {
-        // PDF 不进正文：落成纸面文档卡，纸面预览按需再拉数据，系统阅读器兜底。
+      // 长内容改文件形态：.md / .txt / 代码 / 数据 / 日志与图片、短视频、PDF 一样统一落成文件卡，
+      // 原文件完整留在 assets/，不再截前 900 字伪装成一张短文本卡；双击由右侧栏分段只读。
+      if (["pdf", "image", "video", "text"].includes(imported.kind)) {
         const id = newId();
-        pushHistory();
-        setNodes((prev) => [...prev, {
+        const isPdfKind = imported.kind === "pdf";
+        const created = {
           id,
           type: "media",
           position: { x: snap8(flowPos.x), y: snap8(flowPos.y) },
-          style: { width: 360, height: 240 },
+          style: { width: 360, height: isPdfKind ? 240 : 260 },
+          width: 360,
+          height: isPdfKind ? 240 : 260,
           data: {
             file: imported.filePath,
             role: "frameless-media",
-            caption,
+            caption: imported.filePath.split("/").pop(),
             bytes: imported.bytes,
             locked: false,
           },
-        }]);
-        setMeta((prev) => ({
-          ...prev,
-          nodesMeta: { ...prev.nodesMeta, [id]: { role: "frameless-media", archiveTier: "open" } },
-        }));
+        };
+        pushHistory();
+        // 同步改 ref 再落 state：多文件连拖与立即叠入都要读到刚建出的节点。
+        const nextNodes = [...nodesRef.current, created];
+        const nextMeta = {
+          ...metaRef.current,
+          nodesMeta: {
+            ...metaRef.current.nodesMeta,
+            [id]: { role: "frameless-media", archiveTier: "open" },
+          },
+        };
+        nodesRef.current = nextNodes;
+        metaRef.current = nextMeta;
+        setNodes(nextNodes);
+        setMeta(nextMeta);
         markDirty();
-        notify(`已导入 PDF：${imported.filePath}`);
-        return;
-      }
-      if (imported.kind === "image" || imported.kind === "video") {
-        const id = newId();
-        pushHistory();
-        setNodes((prev) => [...prev, {
-          id,
-          type: "media",
-          position: { x: snap8(flowPos.x), y: snap8(flowPos.y) },
-          style: { width: 360, height: 260 },
-          data: { file: imported.filePath, role: "frameless-media", caption, locked: false },
-        }]);
-        setMeta((prev) => ({
-          ...prev,
-          nodesMeta: { ...prev.nodesMeta, [id]: { role: "frameless-media", archiveTier: "open" } },
-        }));
-      } else {
-        // 代码 / 数据 / 日志：纸面卡带文件名标题、原文件路径与一段摘录。
-        const textRes = await bridge.readVaultAsset(imported.filePath);
-        const full = String((textRes && textRes.text) || "");
-        const excerpt = full.slice(0, 900);
-        const sizeLabel = `${(Number(imported.bytes || 0) / 1024).toFixed(1)} KiB`;
-        const text = [
-          `### ${caption}`,
-          "",
-          `- 原文件：${imported.filePath}（${sizeLabel}）`,
-          excerpt
-            ? `- 正文摘录${full.length > excerpt.length ? "（前 900 字，全文可用系统打开读）" : ""}：`
-            : "- 这个文件没有可读文本。",
-          excerpt,
-        ].join("\n");
-        const id = newId();
-        pushHistory();
-        setNodes((prev) => [...prev, {
-          id,
-          type: "card",
-          position: { x: snap8(flowPos.x), y: snap8(flowPos.y) },
-          style: { width: 360, height: estimateHeight(text, 360) },
-          data: { text, role: "fact", locked: false, proposal: null },
-        }]);
-        setMeta((prev) => ({
-          ...prev,
-          nodesMeta: { ...prev.nodesMeta, [id]: { role: "fact", archiveTier: "open" } },
-        }));
+        let collected = false;
+        if (stackId) {
+          const res = await addToStack(id, stackId, { silentHistory: true, silentNotify: true });
+          collected = Boolean(res && res.ok);
+        }
+        notify(collected
+          ? `已导入 ${imported.filePath} 并收进文件夹`
+          : imported.kind === "text"
+            ? `已导入文件卡 ${imported.filePath}（双击在右侧栏只读全文）`
+            : `已导入 ${imported.filePath}`);
+        return { id, node: created };
       }
       markDirty();
-      notify(`已导入 ${imported.filePath}`);
+      notify(imported.kind === "text"
+        ? `已导入文件卡 ${imported.filePath}（双击在右侧栏只读全文）`
+        : `已导入 ${imported.filePath}`);
+      return null;
     } catch (err) {
-      notify(`导入失败：${err && err.message ? err.message : err}`);
+      // 导入失败（如超过大小上限）：明确说出原因，绝不生成半截假卡。
+      const reason = err && err.message ? err.message : String(err);
+      notify(`导入失败，未生成文件卡：${reason}`);
+      return null;
     }
   }
 
-  async function unfold(nodeId) {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    const isGroup = node?.type === "frame";
-    const childIds = isGroup
-      ? nodesRef.current
-        .filter((item) => (metaRef.current.nodesMeta[item.id] || {}).foldedGroupId === nodeId)
-        .map((item) => item.id)
-      : [];
-
-    if (modeRef.current !== "live") {
-      pushHistory();
-      setNodes((prev) => prev.map((item) => {
-        if (!isGroup && item.id === nodeId) return { ...item, hidden: false };
-        if (isGroup && item.id === nodeId) {
-          return { ...item, hidden: false, style: { ...item.style, height: 420 }, data: { ...item.data, folded: false } };
-        }
-        if (isGroup && childIds.includes(item.id)) return { ...item, hidden: false };
-        return item;
-      }));
-      setMeta((prev) => {
-        const nodesMeta = { ...prev.nodesMeta };
-        nodesMeta[nodeId] = { ...(nodesMeta[nodeId] || {}), archiveTier: "open" };
-        for (const id of childIds) {
-          const entry = { ...(nodesMeta[id] || {}) };
-          delete entry.foldedGroupId;
-          entry.archiveTier = "open";
-          nodesMeta[id] = entry;
-        }
-        return { ...prev, nodesMeta };
-      });
-      setTimeout(() => selectNode(nodeId), 60);
-      return;
+  /** 多文件拖入 / 粘贴统一入口：按 32px 斜向错开落点，绝不把几张叠在同一像素上。 */
+  async function importMediaFiles(files, startPos, options = {}) {
+    const list = Array.from(files || []).filter(Boolean);
+    if (!list.length) return [];
+    const accepted = [];
+    for (const file of list) {
+      const name = String(file.name || "");
+      if (IMPORTABLE_RE.test(name)) accepted.push(file);
+      else notify(`跳过不支持的文件：${name || "未命名"}`);
     }
-
-    const ids = isGroup ? childIds : [nodeId];
-    try {
-      if (!ids.length) {
-        // 空分组没有子卡可展开：只把强度改回展开，随后随防抖落盘。
-        setNodes((prev) => prev.map((item) => (item.id === nodeId ? { ...item, hidden: false } : item)));
-        setMeta((prev) => ({
-          ...prev,
-          nodesMeta: { ...prev.nodesMeta, [nodeId]: { ...(prev.nodesMeta[nodeId] || {}), archiveTier: "open" } },
-        }));
-        markDirty();
-        setTimeout(() => selectNode(nodeId), 60);
-        return;
-      }
-      const result = await bridge.applyLayoutOps({
-        canvasPath: docRef.current.canvasPath,
-        expectedMtimeMs: docRef.current.mtimeMs,
-        actor: "human",
-        ops: [{ op: "unfold", nodeIds: ids }],
-      });
-      if (result && result.saved) {
-        docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
-        setDocInfo(docRef.current);
-        const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
-        applyLoad(fresh, { keepHistory: true });
-        notify("已从抽屉拿回画布");
-        setTimeout(() => selectNode(nodeId), 240);
-      }
-    } catch (err) {
-      notify(`展开失败：${err && err.message ? err.message : err}`);
+    if (!accepted.length) return [];
+    const origin = startPos || { x: 160, y: 160 };
+    const created = [];
+    for (let i = 0; i < accepted.length; i += 1) {
+      const offset = i * PASTE_STEP;
+      const made = await importDropped(accepted[i], { x: origin.x + offset, y: origin.y + offset }, options);
+      if (made && made.id) created.push(made);
     }
+    return created;
   }
 
-  // —— 前沿决策、半折抽屉与聚光灯 ——
+  /** 剪贴板文件没有文件名时补一个能判类型的名字（截图 / 复制的短视频）。 */
+  function nameClipboardFile(file, index) {
+    const rawName = String((file && file.name) || "");
+    if (rawName && /\.[A-Za-z0-9]+$/.test(rawName)) return file;
+    const type = String((file && file.type) || "");
+    const guessed = MIME_EXT[type]
+      || (type.startsWith("image/") ? type.split("/")[1].split("+")[0] || "png" : "")
+      || (type.startsWith("video/") ? "mp4" : "bin");
+    const ext = guessed === "jpeg" ? "jpg" : guessed;
+    return new File([file], `剪贴板素材-${Date.now()}-${index + 1}.${ext}`, { type });
+  }
+
+  // —— 前沿决策与聚光灯 ——
 
   function sizeOf(node) {
     return {
@@ -1503,15 +1878,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const cy = node.position.y + size.h / 2;
     return cx >= box.position.x && cx <= box.position.x + box.w
       && cy >= box.position.y && cy <= box.position.y + box.h;
-  }
-
-  /** 现有半折抽屉分组的 id：没有就返回空串，由调用方新建一个。 */
-  function drawerGroupIdOf() {
-    const nodesMeta = metaRef.current.nodesMeta || {};
-    const group = nodesRef.current.find((node) => (
-      node.type === "frame" && (nodesMeta[node.id] || {}).archiveTier === "half"
-    ));
-    return group ? group.id : "";
   }
 
   async function decideFrontier(nodeId) {
@@ -1577,195 +1943,49 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
+  /** 否决一条分支：只改状态标，卡留在原处；id、坐标与连线一个不动。 */
   async function rejectBranch(nodeId) {
     const node = nodesRef.current.find((item) => item.id === nodeId);
     if (!node) return;
-    const isGroup = node.type === "frame";
 
     if (modeRef.current !== "live") {
       pushHistory();
       setNodes((prev) => prev.map((item) => (
         item.id === nodeId
-          ? { ...item, hidden: true, data: { ...item.data, frontierStatus: "rejected" } }
+          ? { ...item, data: { ...item.data, frontierStatus: "rejected" } }
           : item
       )));
       setMeta((prev) => ({
         ...prev,
         nodesMeta: {
           ...prev.nodesMeta,
-          [nodeId]: { ...(prev.nodesMeta[nodeId] || {}), frontierStatus: "rejected", archiveTier: "half" },
+          [nodeId]: { ...(prev.nodesMeta[nodeId] || {}), frontierStatus: "rejected" },
         },
       }));
-      setShowDrawer(true);
-      notify("已否掉并半折收进左下抽屉：id 还在，随时能拿回来");
+      notify("已否掉这条分支：卡留在原处，状态标改成「已否决」");
       return;
     }
 
     try {
       await saveNow();
-      const ops = [];
-      let drawerId = drawerGroupIdOf();
-      if (!isGroup && !drawerId) {
-        drawerId = newId();
-        ops.push({ op: "addGroup", id: drawerId, label: DRAFT_DRAWER_LABEL, width: 520, height: 420 });
-      }
-      ops.push(!isGroup && drawerId
-        ? { op: "rejectBranch", nodeId, into: drawerId }
-        : { op: "rejectBranch", nodeId });
       const result = await bridge.applyLayoutOps({
         canvasPath: docRef.current.canvasPath,
         expectedMtimeMs: docRef.current.mtimeMs,
         actor: "human",
-        ops,
+        ops: [{ op: "rejectBranch", nodeId }],
       });
       if (result && result.saved) {
         docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
         setDocInfo(docRef.current);
         const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
         applyLoad(fresh, { keepHistory: true });
-        setShowDrawer(true);
-        notify("已否掉并折进抽屉：节点 id 一个没删");
+        notify("已否掉这条分支：卡留在原处，节点 id 一个没删");
       } else if (result && result.conflict) {
         setConflictPath(result.conflictPath || "");
         setSaveState("conflict");
       }
     } catch (err) {
       notify(`否掉分支失败：${err && err.message ? err.message : err}`);
-    }
-  }
-
-  async function foldNode(nodeId) {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node) return;
-    const isGroup = node.type === "frame";
-    const groupBox = isGroup
-      ? { position: node.position, ...sizeOf(node) }
-      : null;
-    const children = isGroup
-      ? nodesRef.current.filter((item) => item.type !== "frame" && item.id !== nodeId && centerInsideBox(item, groupBox))
-      : [];
-    const label = titleOf(node.data?.text || node.data?.label || node.data?.file || "") || "这张卡";
-
-    if (modeRef.current !== "live") {
-      pushHistory();
-      setNodes((prev) => prev.map((item) => {
-        if (!isGroup && item.id === nodeId) return { ...item, hidden: true };
-        if (isGroup && item.id === nodeId) {
-          return { ...item, hidden: true, style: { ...item.style, height: 56 }, data: { ...item.data, folded: true } };
-        }
-        if (isGroup && children.some((child) => child.id === item.id)) return { ...item, hidden: true };
-        return item;
-      }));
-      setMeta((prev) => {
-        const nodesMeta = { ...prev.nodesMeta };
-        nodesMeta[nodeId] = { ...(nodesMeta[nodeId] || {}), archiveTier: "half" };
-        if (isGroup) {
-          for (const child of children) {
-            nodesMeta[child.id] = { ...(nodesMeta[child.id] || {}), foldedGroupId: nodeId, archiveTier: "half" };
-          }
-        }
-        return { ...prev, nodesMeta };
-      });
-      setShowDrawer(true);
-      notify(`已半折收进抽屉：${label}（id 没删）`);
-      return;
-    }
-
-    if (isGroup && !children.length) {
-      notify("这个分组里还没有卡：先拖一张进去，再半折");
-      return;
-    }
-
-    try {
-      await saveNow();
-      const ops = [];
-      if (isGroup) {
-        ops.push({ op: "fold", nodeIds: children.map((child) => child.id), into: nodeId });
-      } else {
-        let drawerId = drawerGroupIdOf();
-        if (!drawerId) {
-          drawerId = newId();
-          ops.push({ op: "addGroup", id: drawerId, label: DRAFT_DRAWER_LABEL, width: 520, height: 420 });
-        }
-        ops.push({ op: "fold", nodeIds: [nodeId], into: drawerId });
-      }
-      const result = await bridge.applyLayoutOps({
-        canvasPath: docRef.current.canvasPath,
-        expectedMtimeMs: docRef.current.mtimeMs,
-        actor: "human",
-        ops,
-      });
-      if (result && result.saved) {
-        docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
-        setDocInfo(docRef.current);
-        const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
-        applyLoad(fresh, { keepHistory: true });
-        setShowDrawer(true);
-        notify(`已半折收进抽屉：${label}（id 没删）`);
-      } else if (result && result.conflict) {
-        setConflictPath(result.conflictPath || "");
-        setSaveState("conflict");
-      }
-    } catch (err) {
-      notify(`半折失败：${err && err.message ? err.message : err}`);
-    }
-  }
-
-  /** 多选批量半折：一次请求把选中的卡全收进同一个抽屉，不逐张来回刷盘。 */
-  async function foldMany(nodeIds) {
-    const ids = (nodeIds || []).filter((id) => !isLockedId(id));
-    const skipped = (nodeIds || []).length - ids.length;
-    if (!ids.length) {
-      notify(skipped ? `选中的 ${skipped} 张都已锁定：先解锁再半折` : "没有可半折的卡");
-      return;
-    }
-    const targetSet = new Set(ids);
-
-    if (modeRef.current !== "live") {
-      pushHistory();
-      setNodes((prev) => prev.map((item) => (targetSet.has(item.id) ? { ...item, hidden: true } : item)));
-      setMeta((prev) => {
-        const nodesMeta = { ...prev.nodesMeta };
-        for (const id of ids) nodesMeta[id] = { ...(nodesMeta[id] || {}), archiveTier: "half" };
-        return { ...prev, nodesMeta };
-      });
-      setShowDrawer(true);
-      notify(skipped
-        ? `已半折 ${ids.length} 张，跳过 ${skipped} 张锁卡（独立预览不写盘）`
-        : `已半折 ${ids.length} 张：id 一个没删（独立预览不写盘）`);
-      return;
-    }
-
-    try {
-      await saveNow();
-      const ops = [];
-      let drawerId = drawerGroupIdOf();
-      if (!drawerId) {
-        drawerId = newId();
-        ops.push({ op: "addGroup", id: drawerId, label: DRAFT_DRAWER_LABEL, width: 520, height: 420 });
-      }
-      ops.push({ op: "fold", nodeIds: ids, into: drawerId });
-      const result = await bridge.applyLayoutOps({
-        canvasPath: docRef.current.canvasPath,
-        expectedMtimeMs: docRef.current.mtimeMs,
-        actor: "human",
-        ops,
-      });
-      if (result && result.saved) {
-        docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
-        setDocInfo(docRef.current);
-        const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
-        applyLoad(fresh, { keepHistory: true });
-        setShowDrawer(true);
-        notify(skipped
-          ? `已半折 ${ids.length} 张，跳过 ${skipped} 张锁卡`
-          : `已半折 ${ids.length} 张：id 一个没删`);
-      } else if (result && result.conflict) {
-        setConflictPath(result.conflictPath || "");
-        setSaveState("conflict");
-      }
-    } catch (err) {
-      notify(`批量半折失败：${err && err.message ? err.message : err}`);
     }
   }
 
@@ -1820,11 +2040,96 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
+  /** 打开问 AI 浮条：优先用传进来的卡，其次用当前唯一选中的卡。 */
+  function openAskAi(nodeId) {
+    const picked = nodeId
+      || (nodesRef.current.find((node) => node.selected && node.type !== "frame") || {}).id;
+    const node = picked ? nodesRef.current.find((item) => item.id === picked) : null;
+    if (!node || node.type === "frame") {
+      notify("先选中一张卡，再问 AI");
+      return;
+    }
+    setAskFor({
+      nodeId: node.id,
+      nodeTitle: nodeTitleOf(node, (metaRef.current.nodesMeta || {})[node.id]) || "空白卡",
+    });
+  }
+
+  /** 回答落卡：源卡右侧放一张草稿卡，正文=问题标题+回答，走同一套 nodesMeta 与写盘路径。 */
+  function landAnswerCard(sourceId, question, answer, modelLabel) {
+    const src = nodesRef.current.find((node) => node.id === sourceId);
+    const srcWidth = Number(src?.width || src?.style?.width) || 320;
+    const x = src ? snap8(src.position.x + srcWidth + 72) : 160;
+    const y = src ? snap8(src.position.y) : 160;
+    const heading = String(question).replace(/\s+/g, " ").trim().slice(0, 60);
+    const srcTitle = src ? nodeTitleOf(src, (metaRef.current.nodesMeta || {})[sourceId]) || "空白卡" : "空白卡";
+    const footer = src ? `\n\n> 来自「${srcTitle}」` : "";
+    const id = newId();
+    pushHistory();
+    setNodes((prev) => [
+      ...prev.map((node) => (node.selected ? { ...node, selected: false } : node)),
+      {
+        id,
+        type: "card",
+        position: { x, y },
+        style: { width: 380, height: 240 },
+        selected: true,
+        data: { text: `### ${heading}\n\n${answer}${footer}`, role: "draft", locked: false, proposal: null },
+      },
+    ]);
+    setMeta((prev) => ({
+      ...prev,
+      nodesMeta: {
+        ...prev.nodesMeta,
+        [id]: { role: "draft", archiveTier: "open", locked: false, origin: { kind: "ai", ref: sourceId }, humanEdited: true },
+      },
+    }));
+    markDirty();
+    setTimeout(() => {
+      fitRef.current?.fitView({ nodes: [{ id: sourceId }, { id }], duration: 360, padding: 1.4, maxZoom: 1 });
+      syncZoomFromFlow();
+    }, 80);
+    notify(`回答已落成右侧草稿卡（${modelLabel}${modeRef.current === "live" ? "，已写盘" : "，独立预览不写盘"}）`);
+  }
+
+  async function submitAskAi(question) {
+    if (!askFor || asking) return;
+    const text = String(question || "").trim();
+    if (!text) return;
+    const target = nodesRef.current.find((node) => node.id === askFor.nodeId);
+    const nodeText = String(target?.data?.text || target?.data?.label || "");
+    setAsking(true);
+    try {
+      const reply = await bridge.askAi({
+        nodeId: askFor.nodeId,
+        nodeTitle: askFor.nodeTitle,
+        question: text,
+        canvasPath: docRef.current.canvasPath,
+      });
+      if (!reply || !reply.answer) {
+        // 真宿主里没有本地桥：退回原来的「发消息给宿主」通道，绝不假装有回答。
+        const sent = await bridge.askAiAboutSelection(`${nodeText}\n\n问题：${text}`);
+        notify(sent ? "已把这张卡与问题发给宿主 AI" : "当前环境没有接上 AI 通道");
+        return;
+      }
+      landAnswerCard(askFor.nodeId, text, reply.answer, reply.model || "本地回答");
+      setAskFor(null);
+    } catch (err) {
+      notify(`问 AI 失败：${err && err.message ? err.message : err}`);
+    } finally {
+      setAsking(false);
+    }
+  }
+
   async function submitCloseout(payload) {
     const canvasPath = docRef.current.canvasPath;
+    const withUnderstanding = {
+      ...payload,
+      understanding: String((payload && payload.understanding) || "").trim(),
+    };
     if (modeRef.current === "live") {
       try {
-        const result = await bridge.saveKnowledgeCard({ canvasPath, ...payload });
+        const result = await bridge.saveKnowledgeCard({ canvasPath, ...withUnderstanding });
         if (result && result.cardPath) {
           const nextCard = {
             cardPath: result.cardPath,
@@ -1852,8 +2157,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
 
     const archivedAt = new Date().toISOString();
-    const markdown = buildKnowledgeCardMarkdown({ ...payload, sourceCanvas: canvasPath, archivedAt });
-    const safeTitle = payload.title
+    const markdown = buildKnowledgeCardMarkdown({ ...withUnderstanding, sourceCanvas: canvasPath, archivedAt });
+    const safeTitle = withUnderstanding.title
       .replace(/[\\/:*?"<>|\s]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "知识卡";
@@ -2023,8 +2328,47 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
 
   // —— 画布交互 ——
   function onNodesChange(changes) {
-    setNodes((prev) => applyNodeChanges(changes, prev));
-    const dirty = changes.some((change) => (
+    const list = Array.isArray(changes) ? changes : [];
+    // 锁定卡 Delete / Backspace 原地拦截：命中的 remove 变更当场滤掉，绝不先假删再报错。
+    const isBlockedRemove = (change) => (
+      change && change.type === "remove" && (isLockedId(change.id) || stackLocked(change.id))
+    );
+    const blocked = list.filter(isBlockedRemove);
+    if (blocked.length) notify("已锁定卡片不能删除：先解锁");
+    const safeChanges = blocked.length ? list.filter((change) => !isBlockedRemove(change)) : list;
+    if (!safeChanges.length) return;
+    const group = groupDragRef.current;
+    setNodes((prev) => {
+      const next = applyNodeChanges(safeChanges, prev);
+      if (!group || !group.childIds.size) return next;
+      // 框选时分组与成员会一起被选中，画布引擎已按选中集挪过一次：这里只补没被挪的成员。
+      const moved = new Set(safeChanges.filter((change) => change.type === "position" && change.position).map((change) => change.id));
+      const move = safeChanges.find((change) => change.type === "position" && change.id === group.id && change.position);
+      if (!move) return next;
+      const before = prev.find((item) => item.id === group.id);
+      if (!before) return next;
+      const dx = move.position.x - before.position.x;
+      const dy = move.position.y - before.position.y;
+      if (!dx && !dy) return next;
+      return next.map((item) => (
+        group.childIds.has(item.id) && !moved.has(item.id)
+          ? { ...item, position: { x: item.position.x + dx, y: item.position.y + dy } }
+          : item
+      ));
+    });
+    const finished = safeChanges
+      .filter((change) => change.type === "position" && change.dragging === false)
+      .map((change) => change.id)
+      .filter(Boolean);
+    if (finished.length) {
+      // 新拖动过的卡记上 humanEdited：机器人之后不能静默覆盖它的位置。
+      setMeta((prev) => {
+        const nodesMeta = { ...prev.nodesMeta };
+        for (const id of finished) nodesMeta[id] = { ...(nodesMeta[id] || {}), humanEdited: true };
+        return { ...prev, nodesMeta };
+      });
+    }
+    const dirty = safeChanges.some((change) => (
       change.type === "remove"
       || (change.type === "position" && change.dragging === false)
     ));
@@ -2090,6 +2434,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       data: clone(node.data || {}),
       meta: {
         role: (metaMap[node.id] || {}).role,
+        title: (metaMap[node.id] || {}).title,
         color: node.data?.color || "",
         heightLocked: (metaMap[node.id] || {}).heightLocked === true,
       },
@@ -2160,6 +2505,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       const nodesMeta = { ...prev.nodesMeta };
       for (const item of created) {
         nodesMeta[item.id] = { role: item.role, archiveTier: "open", heightLocked: item.heightLocked };
+        // 标题跟着一起复制：粘出来的卡不该把标题丢回正文首行。
+        if (item.meta.title) nodesMeta[item.id].title = item.meta.title;
       }
       return { ...prev, nodesMeta };
     });
@@ -2178,7 +2525,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     pasteFromClipboard(PASTE_STEP, PASTE_STEP);
   }
 
-  /** 系统剪贴板里的图片：有就直接落进 assets/ 成一张无框图卡。 */
+  /** 系统剪贴板里的图片或短视频：有就直接落进 assets/ 成一张无框图卡。 */
   async function readClipboardImageFiles() {
     if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.read !== "function") {
       return [];
@@ -2187,11 +2534,11 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       const items = await navigator.clipboard.read();
       const files = [];
       for (const item of items) {
-        const type = (item.types || []).find((mime) => String(mime).startsWith("image/"));
+        const type = (item.types || []).find((mime) => /^(image|video)\//i.test(String(mime)));
         if (!type) continue;
         const blob = await item.getType(type);
-        const ext = String(type).split("/")[1].split("+")[0] || "png";
-        const name = `剪贴板截图-${Date.now()}-${files.length + 1}.${ext === "jpeg" ? "jpg" : ext}`;
+        const ext = MIME_EXT[type] || (String(type).split("/")[1] || "png").split("+")[0] || "png";
+        const name = `剪贴板素材-${Date.now()}-${files.length + 1}.${ext === "jpeg" ? "jpg" : ext}`;
         files.push(new File([blob], name, { type }));
       }
       return files;
@@ -2204,15 +2551,17 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const center = projectRef.current
       ? projectRef.current.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
       : { x: 160, y: 160 };
+    pasteBoardAtRef.current = Date.now();
     const files = await readClipboardImageFiles();
+    // 按下快捷键后粘贴事件已经接走素材时，这条异步通道不再重复落一遍。
+    if (Date.now() - pasteHandledAtRef.current < 600) return;
     if (files.length) {
-      if (modeRef.current !== "live") {
-        notify("独立预览：剪贴板图片要接上宿主才能落进 assets/");
+      const canWrite = modeRef.current === "live" || Boolean(bridge && bridge.httpMode);
+      if (!canWrite) {
+        notify("独立预览：剪贴板素材要接上宿主或 npm run standalone 才会落进 assets/");
         return;
       }
-      for (let i = 0; i < files.length; i += 1) {
-        await importDropped(files[i], { x: center.x + i * PASTE_STEP, y: center.y + i * PASTE_STEP });
-      }
+      await importMediaFiles(files, center);
       return;
     }
     pasteFromClipboard();
@@ -2220,25 +2569,80 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
 
   // —— 画布内检索：Ctrl/Cmd+F 打开顶部紧凑搜索条 ——
 
-  function searchMatchesOf(query) {
-    const q = String(query || "").trim().toLowerCase();
-    if (!q) return [];
-    return nodesRef.current
-      .filter((node) => {
-        const hay = `${node.data?.text || ""} ${node.data?.label || ""} ${node.data?.file || ""}`;
-        return hay.toLowerCase().includes(q);
-      })
-      .map((node) => node.id);
+  /** 单张节点可被搜到的全部文本：标题、正文、文件名、分组标签与备注。 */
+  function searchHayOf(node) {
+    if (!node) return "";
+    const entry = (metaRef.current.nodesMeta || {})[node.id] || {};
+    return [
+      nodeTitleOf(node, entry),
+      node.data?.text || "",
+      node.data?.label || "",
+      node.data?.file || "",
+      node.data?.caption || "",
+      node.data?.stackTitle || "",
+      entry.title || "",
+      entry.stackTitle || "",
+      entry.remark || "",
+    ].join(" ").toLowerCase();
   }
 
-  function focusSearchHit(nodeId) {
+  /** 穿透整张画布与折叠文件夹内部的结构化命中：记录所属 stackId 与文件夹标题。 */
+  function searchMatchItemsOf(query) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return [];
+    const nodesMeta = metaRef.current.nodesMeta || {};
+    const items = [];
+    for (const node of nodesRef.current) {
+      if (!searchHayOf(node).includes(q)) continue;
+      const entry = nodesMeta[node.id] || {};
+      const ownerEntry = entry.stackId ? nodesMeta[entry.stackId] : null;
+      const folded = Boolean(entry.stackId && ownerEntry && ownerEntry.role === "stack" && ownerEntry.collapsed !== false);
+      items.push({
+        nodeId: node.id,
+        stackId: folded ? entry.stackId : "",
+        label: nodeTitleOf(node, entry) || node.data?.stackTitle || entry.stackTitle || node.data?.caption || "空白卡",
+        inFolderLabel: folded ? (ownerEntry.stackTitle || "未命名文件夹") : "",
+      });
+    }
+    // 文件夹本身排前面，成员逐条跟在后面，读起来有层次。
+    return items.sort((a, b) => Number(Boolean(a.stackId)) - Number(Boolean(b.stackId)));
+  }
+
+  function searchMatchesOf(query) {
+    return searchMatchItemsOf(query).map((item) => item.nodeId);
+  }
+
+  function focusSearchHit(hit) {
+    const nodeId = typeof hit === "string" ? hit : (hit && hit.nodeId) || "";
     const node = nodesRef.current.find((item) => item.id === nodeId);
     if (!node) return;
     const size = sizeOf(node);
     const inst = fitRef.current;
+    const nodesMeta = metaRef.current.nodesMeta || {};
+    const entry = nodesMeta[nodeId] || {};
+    const ownerId = (typeof hit === "object" && hit && hit.stackId) || entry.stackId || "";
+    const ownerEntry = ownerId ? nodesMeta[ownerId] : null;
+    const ownerNode = ownerId ? nodesRef.current.find((item) => item.id === ownerId) : null;
+    if (ownerId && ownerEntry && ownerEntry.role === "stack" && ownerNode) {
+      // 命中折叠文件夹内部成员：先展开文件夹并高亮该卡，再把背景画布居中到文件夹代表。
+      setExpandedStackId(ownerId);
+      setHighlightedMemberId(nodeId);
+      setNodes((prev) => prev.map((item) => ({ ...item, selected: item.id === ownerId })));
+      if (inst) {
+        const ownerSize = sizeOf(ownerNode);
+        const ownerZoom = Math.max(0.6, Math.min(1, typeof inst.getZoom === "function" ? inst.getZoom() : 1));
+        inst.setCenter(ownerNode.position.x + ownerSize.w / 2, ownerNode.position.y + ownerSize.h / 2, {
+          zoom: ownerZoom,
+          duration: 320,
+        });
+      }
+      return;
+    }
     const current = inst && typeof inst.getZoom === "function" ? inst.getZoom() : 1;
     // 命中卡一律拉到可读比例再居中：远景下跳过去也看得清字。
     const zoom = Math.max(0.85, Math.min(1.2, current || 1));
+    setExpandedStackId((prev) => (prev ? "" : prev));
+    setHighlightedMemberId("");
     setNodes((prev) => prev.map((item) => ({ ...item, selected: item.id === nodeId })));
     if (inst) {
       inst.setCenter(node.position.x + size.w / 2, node.position.y + size.h / 2, { zoom, duration: 320 });
@@ -2246,7 +2650,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   }
 
   function stepSearch(delta) {
-    const hits = searchMatchesOf(searchQueryRef.current);
+    const hits = searchMatchItemsOf(searchQueryRef.current);
     if (!hits.length) return;
     // 用 ref 取当前游标：全局键盘监听只闭包一次，不能读初次渲染的 state。
     const next = (searchIndexRef.current + delta + hits.length) % hits.length;
@@ -2269,7 +2673,165 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   }
 
   function onMove(_, viewport) {
+    if (viewport) {
+      const zoom = Math.min(2, Math.max(0.12, Number(viewport.zoom) || 1));
+      const nextViewport = { x: Number(viewport.x) || 0, y: Number(viewport.y) || 0, zoom };
+      viewportRef.current = nextViewport;
+      // 手绘叠加层跟着 React Flow 视口实时平移缩放：值没变就不触发重渲染。
+      setPenViewport((prev) => (
+        prev.x === nextViewport.x && prev.y === nextViewport.y && prev.zoom === nextViewport.zoom
+          ? prev
+          : nextViewport
+      ));
+      clearTimeout(viewportSaveTimer.current);
+      viewportSaveTimer.current = setTimeout(saveViewportNow, 260);
+    }
     syncZoomUi(viewport && viewport.zoom);
+  }
+
+  /** 屏幕坐标 → 流坐标：优先用 React Flow 实例换算，缩放平移后也落在指尖。 */
+  function screenToFlowPoint(clientX, clientY) {
+    const inst = projectRef.current;
+    if (inst && typeof inst.screenToFlowPosition === "function") {
+      return inst.screenToFlowPosition({ x: clientX, y: clientY });
+    }
+    const rect = flowWrapRef.current ? flowWrapRef.current.getBoundingClientRect() : null;
+    const vp = viewportRef.current;
+    const left = rect ? rect.left : 0;
+    const top = rect ? rect.top : 0;
+    return { x: (clientX - left - vp.x) / vp.zoom, y: (clientY - top - vp.y) / vp.zoom };
+  }
+
+  function strokePointsAttr(points) {
+    return (Array.isArray(points) ? points : [])
+      .map((p) => `${Number(p[0]).toFixed(1)},${Number(p[1]).toFixed(1)}`)
+      .join(" ");
+  }
+
+  function pointSegDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
+  function strokeHitTest(points, pt, tolerance) {
+    const list = Array.isArray(points) ? points : [];
+    if (!list.length) return false;
+    if (list.length === 1) return Math.hypot(pt.x - list[0][0], pt.y - list[0][1]) <= tolerance;
+    for (let i = 0; i < list.length - 1; i += 1) {
+      const a = list[i];
+      const b = list[i + 1];
+      if (pointSegDist(pt.x, pt.y, a[0], a[1], b[0], b[1]) <= tolerance) return true;
+    }
+    return false;
+  }
+
+  /** 橡皮：指针经过的可见笔画（不在文件夹里的）按 14/zoom 容差整笔擦除。 */
+  function eraseStrokesAt(pt) {
+    const zoom = viewportRef.current.zoom || 1;
+    const tolerance = 14 / zoom;
+    const annotations = Array.isArray(metaRef.current.annotations) ? metaRef.current.annotations : [];
+    const hitIds = new Set();
+    for (const ann of annotations) {
+      if (!ann || ann.stackId) continue;
+      if (strokeHitTest(ann.points, pt, tolerance)) hitIds.add(ann.id);
+    }
+    if (!hitIds.size) return;
+    pushHistory();
+    const nextMeta = {
+      ...metaRef.current,
+      annotations: annotations.filter((ann) => !hitIds.has(ann.id)),
+    };
+    metaRef.current = nextMeta;
+    setMeta(nextMeta);
+    markDirty();
+  }
+
+  function onPenPointerDown(event) {
+    if (tool !== "pen" && tool !== "highlighter" && tool !== "eraser") return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pt = screenToFlowPoint(event.clientX, event.clientY);
+    try {
+      if (penOverlayRef.current && typeof penOverlayRef.current.setPointerCapture === "function" && event.pointerId != null) {
+        penOverlayRef.current.setPointerCapture(event.pointerId);
+      }
+    } catch {
+      /* 个别环境不支持指针捕获：不影响画线 */
+    }
+    if (tool === "eraser") {
+      erasingRef.current = true;
+      eraseStrokesAt(pt);
+      return;
+    }
+    const isHighlighter = tool === "highlighter";
+    const draft = {
+      tool,
+      color: penColorRef.current || "#BC5215",
+      width: isHighlighter ? 14 : 2,
+      opacity: isHighlighter ? 0.34 : 1,
+      points: [[pt.x, pt.y]],
+    };
+    penDraftRef.current = draft;
+    setPenDraft(draft);
+  }
+
+  function onPenPointerMove(event) {
+    if (tool !== "pen" && tool !== "highlighter" && tool !== "eraser") return;
+    if (tool === "eraser") {
+      if (!erasingRef.current) return;
+      event.preventDefault();
+      eraseStrokesAt(screenToFlowPoint(event.clientX, event.clientY));
+      return;
+    }
+    const draft = penDraftRef.current;
+    if (!draft) return;
+    event.preventDefault();
+    const pt = screenToFlowPoint(event.clientX, event.clientY);
+    const last = draft.points[draft.points.length - 1];
+    // 2px 采样门槛：路径轻量，落盘也干净。
+    if (last && Math.hypot(pt.x - last[0], pt.y - last[1]) <= 2) return;
+    draft.points.push([pt.x, pt.y]);
+    setPenDraft({ ...draft, points: draft.points.slice() });
+  }
+
+  function finishPenStroke() {
+    erasingRef.current = false;
+    const draft = penDraftRef.current;
+    penDraftRef.current = null;
+    setPenDraft(null);
+    if (!draft || draft.points.length < 2) return;
+    const ann = {
+      id: newId(),
+      tool: draft.tool,
+      color: draft.color,
+      width: draft.width,
+      opacity: draft.opacity,
+      points: draft.points.map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]),
+    };
+    pushHistory();
+    const source = Array.isArray(metaRef.current.annotations) ? metaRef.current.annotations : [];
+    const nextMeta = { ...metaRef.current, annotations: [...source, ann] };
+    metaRef.current = nextMeta;
+    setMeta(nextMeta);
+    markDirty();
+  }
+
+  function onPenPointerUp(event) {
+    if (tool !== "pen" && tool !== "highlighter" && tool !== "eraser") return;
+    if (event && event.preventDefault) event.preventDefault();
+    finishPenStroke();
+    try {
+      if (penOverlayRef.current && typeof penOverlayRef.current.releasePointerCapture === "function" && event.pointerId != null) {
+        penOverlayRef.current.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      /* 指针已释放 */
+    }
   }
 
   function onPaneContextMenu(event) {
@@ -2314,7 +2876,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const pos = projectRef.current
       ? projectRef.current.screenToFlowPosition({ x: event.clientX, y: event.clientY })
       : { x: 120, y: 120 };
-    addCard(pos);
+    // 空白处双击：在光标流坐标原地生成新卡并直接聚焦标题输入，视野一分不动。
+    addCard(pos, "card", { autoFocus: "title" });
   }
 
   // —— 启动与宿主消息 ——
@@ -2362,7 +2925,9 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       setTimeout(async () => {
         if (bootLoadedRef.current) return;
         try {
-          const result = await bridge.loadCanvas();
+          // ?canvas= 只给独立桥预览指定画布用：带不上就退回默认画布。
+          const wanted = new URLSearchParams(location.search).get("canvas") || undefined;
+          const result = await bridge.loadCanvas(wanted);
           bootLoadedRef.current = true;
           applyLoad(result);
         } catch (err) {
@@ -2375,6 +2940,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       cancelled = true;
       clearTimeout(saveTimer.current);
       clearTimeout(toastTimer.current);
+      clearTimeout(viewportSaveTimer.current);
+      saveViewportNow();
     };
     // 只在挂载时接线一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2445,10 +3012,19 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const onEsc = (event) => {
       if (event.key !== "Escape") return;
       if (isTypingTarget(event.target)) return;
+      // 画笔 / 荧光笔 / 橡皮先退回选择工具：Esc 只退一层，不连视野一起打乱。
+      if (toolRef.current === "pen" || toolRef.current === "highlighter" || toolRef.current === "eraser") {
+        penDraftRef.current = null;
+        erasingRef.current = false;
+        setPenDraft(null);
+        setTool("select");
+        return;
+      }
       setSearchOpen((open) => (open ? false : open));
       setSpotlightId((current) => (current ? "" : current));
-      // 摊开的一叠先收拢：Esc 只退一层视野，不连画布一起复位。
+      // 打开的文件夹先收拢：Esc 只退一层视野，不连画布一起复位。
       setExpandedStackId("");
+      setHighlightedMemberId("");
     };
     const onDragOver = (event) => {
       event.preventDefault();
@@ -2458,10 +3034,50 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       const files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
       if (!files.length) return;
       event.preventDefault();
-      const pos = projectRef.current
-        ? projectRef.current.screenToFlowPosition({ x: event.clientX, y: event.clientY })
-        : { x: 160, y: 160 };
-      files.forEach((file) => importDropped(file, pos));
+      const pos = screenToFlowPoint(event.clientX, event.clientY);
+      // 外部文件直接扔到文件夹上：先导入，再立刻收进这个文件夹。
+      const hitEl = typeof document.elementFromPoint === "function"
+        ? document.elementFromPoint(event.clientX, event.clientY)?.closest?.(".react-flow__node-stack")
+        : null;
+      const hitId = hitEl ? String(hitEl.getAttribute("data-id") || "") : "";
+      const hitEntry = hitId ? (metaRef.current.nodesMeta || {})[hitId] : null;
+      const targetStackId = hitEntry && hitEntry.role === "stack" && hitEntry.collapsed !== false ? hitId : "";
+      importMediaFiles(files, pos, targetStackId ? { stackId: targetStackId } : {});
+    };
+    const onPaste = (event) => {
+      if (isTypingTarget(event.target)) return;
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      const files = [];
+      if (clipboard.files && clipboard.files.length) files.push(...Array.from(clipboard.files));
+      if (!files.length && clipboard.items) {
+        for (const item of Array.from(clipboard.items)) {
+          if (!item || item.kind !== "file") continue;
+          const file = item.getAsFile();
+          if (file) files.push(file);
+        }
+      }
+      const media = files.filter((file) => {
+        const name = String((file && file.name) || "");
+        return IMPORTABLE_RE.test(name) || /^(image|video)\//i.test(String((file && file.type) || ""));
+      });
+      if (media.length) {
+        event.preventDefault();
+        pasteHandledAtRef.current = Date.now();
+        const named = media.map((file, index) => nameClipboardFile(file, index));
+        const center = projectRef.current
+          ? projectRef.current.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+          : { x: 160, y: 160 };
+        importMediaFiles(named, center);
+        return;
+      }
+      // 站内卡片粘贴已由按键监听处理时，这里不重复贴第二遍。
+      if (Date.now() - pasteBoardAtRef.current < 600) return;
+      if (clipboardRef.current.length) {
+        event.preventDefault();
+        pasteHandledAtRef.current = Date.now();
+        pasteFromClipboard();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -2469,6 +3085,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     window.addEventListener("keydown", onEsc);
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("drop", onDrop);
+    window.addEventListener("paste", onPaste);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
@@ -2476,6 +3093,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       window.removeEventListener("keydown", onEsc);
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("drop", onDrop);
+      window.removeEventListener("paste", onPaste);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2486,6 +3104,14 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, [ctxMenu]);
+
+  // 工具离开画笔 / 荧光笔时，丢掉画到一半的草稿与橡皮按压状态。
+  useEffect(() => {
+    if (tool === "pen" || tool === "highlighter") return;
+    penDraftRef.current = null;
+    erasingRef.current = false;
+    setPenDraft((prev) => (prev ? null : prev));
+  }, [tool]);
 
   // —— 自检夹具：只在 ?fixture=all 时挂载，四类节点 + 一套前沿决策分支 ——
   function mountFixture() {
@@ -2501,8 +3127,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const canvasObj = {
       nodes: [
         ...anchor.nodes,
-        { id: groupId, type: "group", x: 80, y: 300, width: 440, height: 56, label: "已折起｜暂存" },
-        { id: mediaId, type: "file", x: 110, y: 340, width: 360, height: 220, file: "assets/演示截图.png" },
+        { id: groupId, type: "group", x: 80, y: 300, width: 520, height: 300, label: "导读区｜分组拖动自检" },
+        { id: mediaId, type: "file", x: 110, y: 350, width: 360, height: 220, file: "assets/演示截图.png" },
         {
           id: frontierId,
           type: "text",
@@ -2546,7 +3172,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           y: 600,
           width: 320,
           height: 150,
-          text: "### 早先试过的废路：先上云端同步\n\n- 光是配账号就花了一晚\n- 已半折进抽屉，id 还在",
+          text: "早先试过的废路：先上云端同步\n\n- 光是配账号就花了一晚\n- 半折只记在侧车，卡仍摆在台面上",
         },
       ],
       edges: [
@@ -2559,7 +3185,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const metaObj = createEmptyMeta();
     metaObj.nodesMeta = {
       [anchorId]: { role: "anchor", locked: false, archiveTier: "open" },
-      [groupId]: { archiveTier: "half" },
+      [groupId]: { archiveTier: "open" },
       [mediaId]: { role: "frameless-media", archiveTier: "half", foldedGroupId: groupId },
       [frontierId]: {
         role: "decision",
@@ -2592,7 +3218,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     setMode("standalone");
     setSaveState("standalone");
     requestFit();
-    notify("自检夹具：前沿分支 / 受阻卡 / 半折抽屉都已挂上（独立预览）");
+    notify("自检夹具：前沿分支 / 受阻卡 / 半折记录 / 可拖动分组都已挂上（独立预览）");
   }
 
   // 玄关与书匣只通过这一只接口叫画布干活：加载、独立演示起手、按标本卡开画布、提示。
@@ -2606,7 +3232,11 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   // 每次渲染换上新回调：节点组件里点开的「摊开」「纸面」「移出牌堆」永远拿到最新盘面。
   Object.assign(api.current, {
     notify,
+    // 只读预览 / 独立静态页没有本地桥时，文件节点据此给出人话原因，而不是空框。
+    assetOffline: mode !== "live" && !(bridge && bridge.httpMode),
+    assetHttpMode: Boolean(bridge && bridge.httpMode),
     updateText,
+    updateTitle,
     resizeNode,
     toggleLock,
     updateEdgeLabel,
@@ -2618,7 +3248,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     selectNode,
     decideFrontier,
     rejectBranch,
-    foldNode,
     confirmStale,
     startSpotlight,
     setNodeColor,
@@ -2630,10 +3259,13 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     setStackLayout,
     openSheet,
     closeSheet,
+    fitNodeHeight,
     addToStack,
     removeFromStack,
     unstack,
     stackSelection,
+    packGroupToFolder,
+    screenToFlowPoint,
     saveSheetText,
   });
 
@@ -2667,18 +3299,35 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const nodesMeta = meta.nodesMeta || {};
     const titleById = new Map(nodes.map((node) => [
       node.id,
-      titleOf(node.data?.text || node.data?.label || node.data?.file || ""),
+      nodeTitleOf(node, nodesMeta[node.id]),
     ]));
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
     const mapped = nodes.map((node) => {
       let data = { ...node.data, singleSelected };
       if (node.type === "stack") {
         const entry = nodesMeta[node.id] || {};
         const memberIds = Array.isArray(entry.memberIds) ? entry.memberIds : (node.data?.memberIds || []);
+        const kinds = { card: 0, image: 0, file: 0 };
+        for (const id of memberIds) {
+          const member = nodeById.get(id);
+          if (!member) continue;
+          const file = String(member.data?.file || "");
+          if (!file) kinds.card += 1;
+          else if (/\.(png|jpe?g|webp|gif|svg)$/i.test(file)) kinds.image += 1;
+          else kinds.file += 1;
+        }
+        const kindSummary = [
+          kinds.card ? `卡片 ${kinds.card}` : "",
+          kinds.image ? `图片 ${kinds.image}` : "",
+          kinds.file ? `文件 ${kinds.file}` : "",
+        ].filter(Boolean).join(" · ");
         data = {
           ...data,
-          stackTitle: entry.stackTitle || node.data?.stackTitle || "未命名牌堆",
+          stackTitle: entry.stackTitle || node.data?.stackTitle || "未命名文件夹",
           memberIds,
           memberTitles: memberIds.map((id) => titleById.get(id)).filter(Boolean),
+          kindSummary,
+          dropOver: dropStackId === node.id,
           collapsed: entry.collapsed !== false,
           fanLayout: entry.fanLayout === "list" ? "list" : "grid",
         };
@@ -2688,7 +3337,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       return { ...next, className: "spot-dim" };
     });
     return applyStackMeta(mapped, meta);
-  }, [nodes, meta, spotlight, singleSelected]);
+  }, [nodes, meta, spotlight, singleSelected, dropStackId]);
 
   const flowNodes = useMemo(() => {
     if (!stackMemberSet.size) return viewNodes;
@@ -2726,55 +3375,24 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     return { alerts: result.snapshot.alerts, questions: result.questions };
   }, [showDetective, nodes, edges, meta]);
 
-  const drawerItems = useMemo(() => {
-    const nodesMeta = meta.nodesMeta || {};
-    const items = [];
-    for (const node of nodes) {
-      const entry = nodesMeta[node.id] || {};
-      if (entry.archiveTier !== "half") continue;
-      // 折进分组里的卡由分组那一行代表，抽屉不重复列一遍。
-      if (entry.foldedGroupId) continue;
-      if (node.type === "frame") {
-        const count = nodes.filter((other) => (nodesMeta[other.id] || {}).foldedGroupId === node.id).length;
-        const label = node.data?.label || "分组";
-        items.push({
-          id: node.id,
-          kind: "group",
-          label,
-          count,
-          snippet: `组内 ${count} 张`,
-          search: `${label} 分组 ${count}`,
-        });
-      } else {
-        const raw = String(node.data?.text || node.data?.file || "");
-        const title = titleOf(raw) || "草稿";
-        const rest = raw.split("\n").slice(1).join(" ").replace(/\s+/g, " ").trim();
-        items.push({
-          id: node.id,
-          kind: "card",
-          label: title,
-          count: 0,
-          snippet: rest.slice(0, 30),
-          search: `${title} ${raw}`,
-        });
-      }
-    }
-    return items;
-  }, [nodes, meta]);
-
   const canvasName = useMemo(() => baseName(docInfo.canvasPath), [docInfo.canvasPath]);
 
   const anchorQuestion = useMemo(() => {
     const nodesMeta = meta.nodesMeta || {};
     const node = nodes.find((item) => item.type !== "frame" && (nodesMeta[item.id] || {}).role === "anchor");
     if (!node) return "还没有问题锚点：双击空白处先写清这轮要解决什么";
-    return titleOf(node.data?.text || "") || "问题锚点（还没写字）";
+    return nodeTitleOf(node, nodesMeta[node.id]) || "问题锚点（还没写字）";
   }, [nodes, meta]);
 
   const pendingCount = (meta.proposals || []).length;
   const live = mode === "live";
-  // 检索命中按当前节点现算：标题、正文、文件名都能搜到。
-  const searchMatches = searchMatchesOf(searchQuery);
+  // 检索命中按当前节点现算：标题、正文、文件名、备注与折叠文件夹内部成员都能搜到。
+  const searchMatchItems = searchMatchItemsOf(searchQuery);
+  const searchMatches = searchMatchItems.map((item) => item.nodeId);
+  const penToolActive = tool === "pen" || tool === "highlighter" || tool === "eraser";
+  // 只有不属于任何文件夹的笔画直接画在画布上：收进文件夹的跟着藏，拆散后自动回来。
+  const visibleAnnotations = (Array.isArray(meta.annotations) ? meta.annotations : [])
+    .filter((ann) => ann && !ann.stackId && Array.isArray(ann.points) && ann.points.length >= 2);
 
   return (
     <CanvasCtx.Provider value={api.current}>
@@ -2796,12 +3414,15 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           onConnect={onConnect}
           onReconnect={onReconnect}
           edgesReconnectable
+          onNodeDragStart={handleNodeDragStart}
+          onNodeDrag={handleNodeDrag}
           onNodeDragStop={handleNodeDragStop}
           onMove={onMove}
           onInit={() => {
             // 初始化与 resize 走同一个 560px 阈值，避免首帧判定和后续拖窗不一致。
             setNarrow(window.innerWidth <= NARROW_MAX);
             syncZoomFromFlow();
+            syncZoomAfterPaint();
           }}
           onPaneContextMenu={onPaneContextMenu}
           onNodeContextMenu={onNodeContextMenu}
@@ -2809,8 +3430,11 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           onPaneClick={() => {
             if (spotlightId) setSpotlightId("");
           }}
-          panOnDrag={tool === "pan"}
-          selectionOnDrag={tool === "select"}
+          panOnDrag={!penToolActive && tool === "pan"}
+          panOnScroll={false}
+          selectionOnDrag={!penToolActive && tool === "select"}
+          nodesDraggable={!penToolActive}
+          multiSelectionKeyCode={["Shift", "Control", "Meta"]}
           zoomOnDoubleClick={false}
           minZoom={narrow ? 0.12 : 0.2}
           maxZoom={2}
@@ -2835,14 +3459,14 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
                 style={{ width: 180, height: 120 }}
                 pannable
                 zoomable
-                maskColor={theme === "dark" ? "rgba(20, 19, 18, 0.62)" : "rgba(239, 236, 228, 0.72)"}
-                maskStrokeColor="#E8540F"
+                maskColor={theme === "dark" ? "rgba(16, 15, 15, 0.62)" : "rgba(242, 240, 229, 0.72)"}
+                maskStrokeColor="#BC5215"
                 maskStrokeWidth={1.2}
                 nodeColor={(node) => (
                   node.type === "frame"
                     ? "rgba(120, 112, 98, 0.18)"
                     : node.selected
-                      ? "#E8540F"
+                      ? "#BC5215"
                       : "rgba(120, 112, 98, 0.55)"
                 )}
                 nodeStrokeWidth={0}
@@ -2873,6 +3497,46 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
             </button>
           )}
         </ReactFlow>
+        <svg
+          ref={penOverlayRef}
+          className="pen-overlay"
+          data-active={penToolActive ? "true" : undefined}
+          data-tool={penToolActive ? tool : undefined}
+          onPointerDown={onPenPointerDown}
+          onPointerMove={onPenPointerMove}
+          onPointerUp={onPenPointerUp}
+          onPointerCancel={onPenPointerUp}
+        >
+          <g transform={`translate(${penViewport.x} ${penViewport.y}) scale(${penViewport.zoom})`}>
+            {visibleAnnotations.map((ann) => (
+              <polyline
+                key={ann.id}
+                className="pen-stroke"
+                points={strokePointsAttr(ann.points)}
+                fill="none"
+                stroke={ann.color || "#BC5215"}
+                strokeWidth={Number(ann.width) || 2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={ann.tool === "highlighter"
+                  ? (Number.isFinite(Number(ann.opacity)) ? Number(ann.opacity) : 0.34)
+                  : (Number.isFinite(Number(ann.opacity)) ? Number(ann.opacity) : 1)}
+              />
+            ))}
+            {penDraft ? (
+              <polyline
+                className="pen-stroke pen-draft"
+                points={strokePointsAttr(penDraft.points)}
+                fill="none"
+                stroke={penDraft.color}
+                strokeWidth={penDraft.width}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={penDraft.opacity}
+              />
+            ) : null}
+          </g>
+        </svg>
       </div>
 
       {expandedStackId ? (
@@ -2881,6 +3545,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           meta={meta}
           nodes={nodes}
           narrow={narrow}
+          highlightedMemberId={highlightedMemberId}
         />
       ) : null}
 
@@ -2891,6 +3556,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           pairedCard={pairedCard}
           theme={theme}
           onSaveText={saveSheetText}
+          onFitHeight={fitNodeHeight}
           onResolveProposal={resolveProposal}
           onRollback={rollbackCloseout}
           onOpenVaultFile={openVaultFile}
@@ -2926,36 +3592,35 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
               }}
             />
             <span className="canvas-search-count" aria-hidden="true">
-              {searchMatches.length ? `${Math.min(searchIndex + 1, searchMatches.length)} / ${searchMatches.length}` : "0 / 0"}
+              {searchMatchItems.length ? `${Math.min(searchIndex + 1, searchMatchItems.length)} / ${searchMatchItems.length}` : "0 / 0"}
             </span>
             <button type="button" className="canvas-search-step" title="上一条（Shift+回车）" aria-label="上一条" onClick={() => stepSearch(-1)}>↑</button>
             <button type="button" className="canvas-search-step" title="下一条（回车）" aria-label="下一条" onClick={() => stepSearch(1)}>↓</button>
             <button type="button" className="canvas-search-step" title="关闭（Esc）" aria-label="关闭检索" onClick={() => setSearchOpen(false)}>×</button>
           </div>
           {searchQuery.trim() ? (
-            searchMatches.length ? (
+            searchMatchItems.length ? (
               <ul className="canvas-search-hits">
-                {searchMatches.slice(0, 5).map((id) => {
-                  const hit = nodes.find((item) => item.id === id);
-                  const label = titleOf(hit?.data?.text || hit?.data?.label || hit?.data?.file || "") || "空白卡";
-                  return (
-                    <li key={id}>
-                      <button
-                        type="button"
-                        className="canvas-search-hit"
-                        onClick={() => {
-                          const index = searchMatches.findIndex((item) => item === id);
-                          const next = index < 0 ? 0 : index;
-                          searchIndexRef.current = next;
-                          setSearchIndex(next);
-                          focusSearchHit(id);
-                        }}
-                      >
-                        {label}
-                      </button>
-                    </li>
-                  );
-                })}
+                {searchMatchItems.slice(0, 5).map((match) => (
+                  <li key={`${match.stackId || "canvas"}:${match.nodeId}`}>
+                    <button
+                      type="button"
+                      className="canvas-search-hit"
+                      onClick={() => {
+                        const index = searchMatchItems.findIndex((item) => item.nodeId === match.nodeId);
+                        const next = index < 0 ? 0 : index;
+                        searchIndexRef.current = next;
+                        setSearchIndex(next);
+                        focusSearchHit(match);
+                      }}
+                    >
+                      <span className="canvas-search-hit-label">{match.label}</span>
+                      {match.inFolderLabel ? (
+                        <span className="canvas-search-hit-origin">来自「{match.inFolderLabel}」</span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
               </ul>
             ) : (
               <p className="canvas-search-note">没有命中：换个词，或先点空白退出检索。</p>
@@ -2968,7 +3633,10 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
         canvasName={canvasName}
         anchorQuestion={anchorQuestion}
         saveState={mode === "boot" ? "saving" : saveState}
-        onBack={() => onNavigate("home")}
+        onBack={() => {
+          saveViewportNow();
+          onNavigate("home");
+        }}
         onOpenFiles={openFiles}
         onSaveNow={() => {
           if (!live) {
@@ -2997,22 +3665,38 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       <Dock
         tool={tool}
         onTool={setTool}
+        penColor={penColor}
+        onPenColor={setPenColor}
         onAddCard={() => addCard(projectRef.current
           ? projectRef.current.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
-          : { x: 160, y: 160 })}
+          : { x: 160, y: 160 }, "card", { autoFocus: "title" })}
+        onAddProblem={() => addCard(projectRef.current
+          ? projectRef.current.screenToFlowPosition({ x: window.innerWidth / 2 - 190, y: window.innerHeight / 2 - 100 })
+          : { x: 160, y: 160 }, "problem", { autoFocus: "title" })}
         onAddGroup={() => addGroup(projectRef.current
           ? projectRef.current.screenToFlowPosition({ x: window.innerWidth / 2 - 260, y: window.innerHeight / 2 - 200 })
           : { x: 120, y: 120 })}
-        onFit={() => fitRef.current?.fitView({ padding: narrow ? 0.18 : 0.3, duration: 300 })}
+        onFit={fitAll}
         zoomPct={zoomPct}
-        onResetZoom={() => fitRef.current?.zoomTo(1, { duration: 220 })}
+        onResetZoom={resetZoom}
         canUndo={undoRef.current.length > 0}
         canRedo={redoRef.current.length > 0}
         onUndo={undo}
         onRedo={redo}
         detectiveOpen={showDetective}
         onToggleDetective={() => setShowDetective((open) => !open)}
+        onAskAi={() => openAskAi()}
       />
+
+      {askFor ? (
+        <AskAiBar
+          key={askFor.nodeId}
+          nodeTitle={askFor.nodeTitle}
+          busy={asking}
+          onAsk={submitAskAi}
+          onClose={() => setAskFor(null)}
+        />
+      ) : null}
 
       {showFiles ? (
         <FileMenu
@@ -3036,18 +3720,9 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
         />
       ) : null}
 
-      <DraftDrawer
-        open={showDrawer}
-        items={drawerItems}
-        query={drawerQuery}
-        onQuery={setDrawerQuery}
-        onToggle={() => setShowDrawer((open) => !open)}
-        onUnfold={unfold}
-      />
-
       {frontierCount > 3 && !spotlight ? (
         <div className="frontier-hint" role="status">
-          当前待拍板 {frontierCount} 张，先把分支放进左下抽屉
+          当前待拍板 {frontierCount} 张，先收掉不走的岔路
         </div>
       ) : null}
 
@@ -3072,16 +3747,17 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           onClick={(event) => event.stopPropagation()}
         >
           <span className="multi-count">已选 {selectedCards.length} 张</span>
+          <span className="multi-hint" title="按住 Shift 或 Ctrl 点选多张卡，也可以在空白处拉框多选">Shift / Ctrl + 点选 · 或拉框多选</span>
           <button
             type="button"
             className="tool-btn"
-            title="把这批卡收成一叠：只记元数据，原坐标与连线一条不动"
+            title="把这批卡收成文件夹：只记元数据，原坐标与连线一条不动"
             onClick={() => {
               const out = stackSelection(selectedCards.map((node) => node.id));
               if (out.ok) setExpandedStackId("");
             }}
           >
-            拢成一叠
+            收成文件夹
           </button>
           <button
             type="button"
@@ -3091,14 +3767,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
             onClick={() => setMultiColorOpen((open) => !open)}
           >
             批量改色
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            title="一次把选中的卡半折收进左下抽屉：只收不删"
-            onClick={() => foldMany(selectedCards.map((node) => node.id))}
-          >
-            批量折进抽屉
           </button>
           <button
             type="button"
@@ -3150,16 +3818,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
                 className="ctx-item"
                 onClick={() => { setCtxMenu(null); stackSelection(selectedCards.map((node) => node.id)); }}
               >
-                拢成一叠
+                收成文件夹
                 <small>只记元数据：成员原坐标、宽高与连线一条不动</small>
-              </button>
-              <button
-                type="button"
-                className="ctx-item"
-                onClick={() => { setCtxMenu(null); foldMany(selectedCards.map((node) => node.id)); }}
-              >
-                批量折进抽屉
-                <small>只半折，不删 id，左下抽屉随时拿回</small>
               </button>
               <button
                 type="button"
@@ -3193,6 +3853,14 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
               <button
                 type="button"
                 className="ctx-item"
+                onClick={() => { const id = ctxMenu.nodeId; setCtxMenu(null); openAskAi(id); }}
+              >
+                问 AI 这张卡
+                <small>只发 id、标题与你的问题，回答落成右侧草稿卡</small>
+              </button>
+              <button
+                type="button"
+                className="ctx-item"
                 onClick={() => { startSpotlight(ctxMenu.nodeId); }}
               >
                 只带上游问 AI（聚光）
@@ -3219,18 +3887,10 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
               <button
                 type="button"
                 className="ctx-item"
-                onClick={() => { const id = ctxMenu.nodeId; setCtxMenu(null); foldNode(id); }}
-              >
-                {ctxMenu.kind === "frame" ? "半折收进抽屉" : "先放一边（折进抽屉）"}
-                <small>只半折，不删 id，左下抽屉随时拿回</small>
-              </button>
-              <button
-                type="button"
-                className="ctx-item"
                 onClick={() => { const id = ctxMenu.nodeId; setCtxMenu(null); openSheet(id); }}
               >
                 展开纸面
-                <small>居中大纸面读与改；Esc 或点纸面外合上，视野不动</small>
+                <small>右侧滑入读写栏读与改；Esc 或点合上，视野不动</small>
               </button>
               {ctxMenu.kind === "stack" ? (
                 <button
@@ -3238,7 +3898,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
                   className="ctx-item"
                   onClick={() => { const id = ctxMenu.nodeId; setCtxMenu(null); unstack(id); }}
                 >
-                  拆散这叠
+                  拆散文件夹
                   <small>删掉代表卡；成员原坐标、宽高与连线原样复原</small>
                 </button>
               ) : null}
@@ -3286,8 +3946,17 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
 
           {ctxMenu.mode === "pane" ? (
             <>
-              <button type="button" className="ctx-item" onClick={() => { addCard(ctxMenu.flow); setCtxMenu(null); }}>
+              <button type="button" className="ctx-item" onClick={() => { addCard(ctxMenu.flow, "card", { autoFocus: "title" }); setCtxMenu(null); }}>
                 新建卡
+                <small>原地出现并直接聚焦标题输入，视野不动</small>
+              </button>
+              <button
+                type="button"
+                className="ctx-item"
+                onClick={() => { addCard(ctxMenu.flow, "problem", { autoFocus: "title" }); setCtxMenu(null); }}
+              >
+                新建问题卡
+                <small>画布起点锚点：暖橙左边线 + 问题锚点角标，受保护不可误进普通文件夹</small>
               </button>
               <button type="button" className="ctx-item" onClick={() => { addGroup(ctxMenu.flow); setCtxMenu(null); }}>
                 新建分组

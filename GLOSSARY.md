@@ -72,6 +72,6 @@ _Avoid_: 把折叠当删除、折叠后丢失连线
 长文、代码或蓝图卡片的居中整页编辑面。Sheet（整页纸面）不铺全屏黑遮罩，背后画布保持可见；按 Esc（键盘左上角的退出键）或点纸面外即保存合上，不重置画布视口。
 _Avoid_: 全屏弹窗遮罩、编辑时重置画布位置
 
-**Harness 总控与方法知识卡（Playbook & Method Card）**:
-Harness（智能体调度外壳）是仓库根目录的 `DEFAULT-AGENT-PLAYBOOK.md`，只负责先读画布状态、再按触发场景挑 1 张方法卡。Playbook（总控手册）不写死教法；Method Card（方法知识卡）是 `skills/` 下带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」三栏的 `.card.md`（方法知识卡文件），人可随时增删改。
+**Harness 总控与知识卡片（Playbook & Method Card）**:
+Harness（智能体调度外壳）是仓库根目录的 `DEFAULT-AGENT-PLAYBOOK.md`，只负责先读画布状态、再按触发场景挑 1 张知识卡片。Playbook（总控手册）不写死教法；Method Card（知识卡片）是 `skills/` 下带 `trigger`（触发场景）与「解决什么 / 怎么做 / 适用边界」三栏的 `.card.md`（知识卡片文件），人可随时增删改。
 _Avoid_: 把教法写进软件代码、用一份超长提示词包办全部方法

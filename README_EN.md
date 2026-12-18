@@ -4,9 +4,9 @@
 
 *Local-first thinking canvas for AI agents — JSON Canvas 1.0, Obsidian-compatible, permissioned MCP writes.*
 
-**A thinking canvas for local AI agents: the file stays in your own folder, and the AI has to ask permission before it writes.**
+**A thinking canvas for local AI agents: files stay in your own plain folder, and AI writes go through explicit permission gates.**
 
-[中文](README.md) · [English](README_EN.md)
+[中文](README.md) · [English](README_EN.md) · [Changelog](CHANGELOG.md) · [Positioning](POSITIONING.md) · [llms.txt](llms.txt)
 
 [![CI](https://github.com/Dragon-01-you/xh-draftboard/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragon-01-you/xh-draftboard/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -18,21 +18,30 @@
 
 ## What is this
 
-An infinite thinking canvas that lives in a plain local folder and sits next to any MCP-capable AI agent (Antigravity, Claude Code, Cursor, …).
+An infinite thinking canvas stored in a plain local folder, usable both alongside any MCP-capable AI agent (Antigravity, Claude Code, Cursor, …) and directly in a browser via `npm run standalone`.
 
-- **Open files**: standard JSON Canvas 1.0 `.canvas` files (Obsidian opens them natively). Style and approval metadata lives in a sibling `.canvas.meta.json`.
-- **Bounded AI writes**: the local MCP server is the single writer — three permission modes (open / smart protect / step intercept), node locking, pre-write approval, and mtime conflict refusal.
-- **Teaching method lives in cards**: `DEFAULT-AGENT-PLAYBOOK.md` is a thin harness; `test-vault/skills/*.card.md` are method cards with a `trigger`. Swap cards, not code.
+- **Open files**: standard JSON Canvas 1.0 `.canvas` files (Obsidian opens them natively). Locks, proposals, freehand annotations, and folder state live in a sibling `.canvas.meta.json`.
+- **Bounded AI writes**: `server.mjs` is the single writer — three permission modes (`open` / `smart_guard` / `step_intercept`), node locking, pre-write diff approval, per-file mutex locking, `mtimeMs` conflict refusal, and `fs.realpath` symlink/junction boundary checks.
+- **Teaching method lives in cards**: `DEFAULT-AGENT-PLAYBOOK.md` is a thin harness; `skills/*.card.md` are replaceable knowledge cards with a `trigger` and `"## 我的理解"` (personal understanding). Swap cards, not code.
 
 ### Questions it answers
 
 | # | Question | Answer |
 |:---:|---|---|
-| 1 | Can a local AI edit my canvas directly? | Yes, through three permission modes, node locking and pre-write approval (`mcp-canvas-app/server.mjs`) |
-| 2 | Where is my data, and am I locked in? | Plain `.canvas` files in a local folder — open them in Obsidian any time; export is just a folder copy |
-| 3 | Do I have to change code to change the teaching method? | No. Edit `test-vault/skills/*.card.md` method cards |
-| 4 | Does it only work with Antigravity? | Any MCP host can connect; the UI is a single `dist/app.html` (< 1 MiB, zero external links) |
-| 5 | What if the AI messes up my canvas? | Pre-write approval + 30-step snapshot undo + conflict refusal that saves `.conflict.canvas` |
+| 1 | Can a local AI edit my canvas directly? | Yes, through three permission modes, node locking, and pre-write approval (`mcp-canvas-app/server.mjs`) |
+| 2 | Where is my data, and am I locked in? | Plain `.canvas` files in a local folder — open them in Obsidian any time; copying the folder copies everything |
+| 3 | Do I have to change code to change the teaching method? | No. Edit `skills/*.card.md` knowledge cards |
+| 4 | Does it only work inside Antigravity? | No. Any MCP host can connect, and `npm run standalone` launches a full read/write local browser workbench |
+| 5 | What if the AI messes up or writes concurrently? | Pre-write approval + 30-step snapshot undo + per-file mutex + conflict refusal saving `.conflict-*.canvas` |
+
+## What's implemented (Spec v2.0)
+
+- **Unified Flexoki Light / Dark Theme (`src/ui/theme-config.js`)**: Entry home, specimen library, canvas workbench, right-side resizable drawer, dark-ink + orange `Skill` slab, and guide share one cohesive Flexoki palette (zero `#FFFFFF`), with an extensible override store for future color/font customization.
+- **Zero-dependency `SailingToc` Interactive Guide (`src/ui/guide/`)**: Opened from `00 · 导览 ↗` / `00 · Guide ↗`, featuring a 64×64 11-path SVG sailboat, dynamically bending dashed route, semi-implicit Euler spring, bidirectional yaw/roll steering within long sections, `prefers-reduced-motion` instant jump, and responsive scaling across `375px` / `768px` / `1440px`.
+- **Right-Side Resizable Drawer & Full Long-File Reader**: Double-clicking long text, code, PDF, or blueprint nodes slides open a resizable right drawer while keeping the left canvas visible and interactive; saving edits preserves card dimensions; large files (verified with 150k+ chars) support paginated reading and native OS open.
+- **Media Drop, Group-to-Folder Packing & Pointer Drag-Out**: Drag/paste images, short videos, PDFs, or text files onto the canvas or directly onto collapsed folders; pack an entire group (cards, media, enclosed strokes) into a uniform folder in one click, and drag member thumbnails back onto canvas coordinates with pointer gestures.
+- **Freehand Pen Layer & Penetrating `Ctrl+F` Search**: Dock includes pen, highlighter, and eraser persisted in `.meta.json` without interfering with canvas box selection; `Ctrl+F` searches across visible cards, filenames, and collapsed folder members, expanding and highlighting matched members on click.
+- **Knowledge Card Closeout + Bilingual UI**: Closeout modal and specimen library include an editable personal understanding (`我的理解`) field alongside problem/how/boundary, with Chinese & English UI support.
 
 ## Screenshots
 
@@ -50,26 +59,29 @@ Real screenshots from `test-vault/05-工程思维写作.canvas` and the mixed te
 
 | Dependency | Version | Notes |
 |---|---|---|
-| Node.js | ≥ 20 | Runs the local MCP server and build script |
+| Node.js | ≥ 20 | Runs the local MCP server, standalone bridge, and build script |
 | npm | ≥ 10 | Installs dependencies (`npm ci`) |
-| An MCP host | — | Antigravity (`aux_pane`), Claude Code, Cursor, … |
+| MCP host or browser | — | Any MCP host (Antigravity `aux_pane`, Claude Code, Cursor), or a local browser via `npm run standalone` |
 
 ### Three steps
 
 ```bash
-# 1. Install and run the 75 smoke assertions
+# 1. Install dependencies and run all 99 smoke assertions
 cd mcp-canvas-app
 npm ci
 npm test
 
-# 2. Start the local MCP server (single writer for the canvas)
+# 2A. Standalone local browser workbench (full read/write via local bridge)
+npm run standalone
+
+# 2B. Or run the local stdio MCP server for an AI host
 node server.mjs --root ../test-vault
 
-# 3. Rebuild the single-file canvas (optional; dist/app.html ≈ 868 KiB, zero external links)
+# 3. Rebuild the single-file bundle (optional; dist/app.html ≈ 987.3 KiB, zero external links)
 npm run build
 ```
 
-Register the MCP server in your host (use absolute paths):
+Register the MCP server in your host (replace with absolute paths):
 
 ```json
 {
@@ -85,32 +97,34 @@ Register the MCP server in your host (use absolute paths):
 }
 ```
 
-`--root` points at your canvas folder; without it, the repo's `test-vault/` is used. You can also open `mcp-canvas-app/dist/app.html` in a browser for a read-only standalone preview.
-
 ## How it works
 
 ```mermaid
 flowchart LR
-    H["MCP host<br/>Antigravity / Claude Code"] <--> S["Local MCP server server.mjs<br/>single writer · permissions · conflict check"]
+    H["MCP host / standalone browser<br/>Antigravity · Claude Code · standalone-server"] <--> S["Local MCP server server.mjs<br/>single writer · permissions · mutex · conflicts"]
     S <--> C["xxx.canvas<br/>standard JSON Canvas 1.0"]
-    S <--> M["xxx.canvas.meta.json<br/>style · permission mode · approvals"]
+    S <--> M["xxx.canvas.meta.json<br/>locks · folders · strokes · approvals"]
     S --> A["dist/app.html<br/>single-file UI (React + @xyflow/react)"]
     C -. "opens natively" .-> O["Obsidian"]
 ```
 
 | Layer | Role | File |
 |---|---|---|
-| Software | Physical safety and open parts only; no teaching steps hard-coded | `mcp-canvas-app/` |
+| Software | Physical safety and open canvas primitives; no rigid flow hard-coded | `mcp-canvas-app/` |
 | Thin harness | Pre-session check, keyword matching, ambiguity routing, model boundaries | `DEFAULT-AGENT-PLAYBOOK.md` |
-| Method cards | Each has a `trigger` and "problem / how / boundary" | `test-vault/skills/*.card.md` |
+| Replaceable cards | Each card has a `trigger` and "problem / understanding / how / boundary" | `test-vault/skills/*.card.md` |
 
-**Three write-permission modes** (switchable from the top pill):
+## Tech stack
 
-| Mode | Hand-written / locked nodes | Edit, move, delete old cards | Add to empty space |
-|---|---|---|---|
-| Open | Allowed, undoable | Written directly | Written directly |
-| Smart protect (default) | Untouchable | Preview & approve first | Allowed, undoable |
-| Step intercept | Untouchable | Confirm every step | Confirm every step |
+| Tech | Purpose |
+|---|---|
+| Node.js + `@modelcontextprotocol/sdk` | Local stdio MCP server & tools |
+| `@modelcontextprotocol/ext-apps` | Host panel integration and bidirectional sync |
+| `standalone-server.mjs` | Local HTTP bridge reusing `server.mjs` single-writer safety |
+| React 18 + `@xyflow/react` | Infinite canvas, nodes, edges, semantic zoom, multi-select |
+| `SailingTocEngine` (zero external deps) | Native Euler-spring physics + SVG ship/route guide |
+| `esbuild` | Single-file `dist/app.html` bundle (zero external links, no `<iframe>`, 987.3 KiB) |
+| Smoke test suite | `mcp-canvas-app/test/smoke.test.mjs`, 99 assertions running in temp directories |
 
 ## Comparison
 
@@ -119,96 +133,20 @@ flowchart LR
 | Local folder / open format | ✅ JSON Canvas 1.0 | ✅ | ❌ cloud | ❌ cloud |
 | AI reads/writes the same canvas via MCP | ✅ | ❌ no official API | ⚠️ cloud AI | ⚠️ AI, no write permission |
 | AI write approval / node locking | ✅ three modes | ❌ | ❌ | ❌ |
-| Replaceable method cards | ✅ | ❌ | ❌ | ❌ |
+| Replaceable knowledge cards | ✅ | ❌ | ❌ | ❌ |
 | Real-time collaboration | ❌ | ❌ | ⚠️ | ✅ |
 | Mobile / cloud sync | ❌ | ⚠️ | ✅ | ✅ |
-| Maturity | 🚧 v1.x, in development | ✅ years | ✅ | ✅ |
-
-## Real example
-
-`test-vault/05-工程思维写作.canvas` is a full teaching canvas that rewrites "I think…" into "a choice under constraints".
-
-The canvas file is plain JSON Canvas 1.0 (excerpt):
-
-```json
-{
-  "nodes": [
-    { "id": "b_overview", "type": "text", "x": 36, "y": 36, "width": 864, "height": 298,
-      "text": "<svg viewBox=\"0 0 1040 360\" ...>" }
-  ],
-  "edges": [
-    { "id": "e_overview_case", "fromNode": "b_overview", "fromSide": "bottom",
-      "toNode": "b_case", "toSide": "top", "toEnd": "arrow", "label": "拿一个真实选择来量" }
-  ]
-}
-```
-
-- 4 inline SVG blueprints + 6 cards + 4 labelled edges + 1 group frame;
-- 11 nodes, 1 decision card, 1 long-text card with a 363-character sample (double-click to open the sheet);
-- 0 hard-coded white rectangles in night mode;
-- 4 default method cards in `test-vault/skills/`.
-
-## FAQ
-
-<details>
-<summary>How does it relate to Obsidian?</summary>
-
-The canvas is standard JSON Canvas 1.0 — Obsidian can open, drag and save it. Extended styles live in the sibling `.canvas.meta.json`, so saving from Obsidian does not drop them.
-</details>
-
-<details>
-<summary>Will the AI really change my stuff?</summary>
-
-Default "smart protect": hand-written content and locked nodes are untouchable; editing, moving or deleting old cards needs preview approval; additions to empty space are allowed and undoable. Every write carries `expectedMtimeMs`; if the file changed elsewhere the write is refused and saved as `.conflict.canvas`.
-</details>
-
-<details>
-<summary>Where is the data?</summary>
-
-In the folder you pass as `--root`: `xxx.canvas` + `xxx.canvas.meta.json`. No account, no cloud database; the MCP server runs over stdio on your machine.
-</details>
-
-<details>
-<summary>Is it usable today?</summary>
-
-In development (v1.2.0). The core path works: MCP reads/writes, three permission modes, dual-track storage, method cards, knowledge-card closeout and rollback, 75 assertions. See the roadmap for what is left.
-</details>
-
-## Roadmap
-
-- [x] Local MCP server + dual-track storage (`.canvas` + `.canvas.meta.json`)
-- [x] Three permission modes / node locking / pre-write approval / conflict refusal
-- [x] React + `@xyflow/react` canvas, single file < 1 MiB, zero external links
-- [x] Method cards: `DEFAULT-AGENT-PLAYBOOK.md` + 4 default cards
-- [x] Knowledge-card library, closeout, 30-step snapshot & rollback
-- [x] Teaching canvas: engineering writing
-- [x] CI: Node 20 / 22 matrix + 75 smoke assertions
-- [ ] Full-text reader for large files
-- [ ] Group frames as real containers
-- [ ] Semantic zoom for blueprint nodes
-- [ ] Freehand brush / ink layer
-- [ ] Palette swap (Flexoki mapping)
-- [ ] English UI
-- [ ] V2: sub-canvas navigation
-- [ ] One-step install (npm / single-file download)
+| Maturity | 🚧 v1.x / Spec v2.0 | ✅ years | ✅ | ✅ |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Run `npm test` inside `mcp-canvas-app/` before opening a PR (75 assertions, all in temp dirs, never touches `test-vault/`).
-
-## Known limitations
-
-- No real-time collaboration, cloud sync or mobile app;
-- Requires Node 20+ and the command line;
-- The interactive UI has only been verified in Antigravity's `aux_pane`;
-- UI text is Chinese only;
-- v1.x: APIs and file details may still change.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Run `npm run build && npm test` inside `mcp-canvas-app/` before opening a PR (99 assertions, isolated in temporary directories).
 
 ## Docs
 
-- [Positioning (POSITIONING.md, Chinese)](POSITIONING.md)
-- [Message architecture (MESSAGE.md, Chinese)](MESSAGE.md)
-- [Internal master design (original README, Chinese)](docs/design/MASTER-DESIGN.md)
+- [Spec v2.0 (Chinese)](docs/spec/xh-draftboard-spec-v2.0.md) · [Changelog](CHANGELOG.md)
+- [Positioning (POSITIONING.md, Chinese)](POSITIONING.md) · [Message architecture (MESSAGE.md, Chinese)](MESSAGE.md)
+- [Internal master design (Chinese)](docs/design/MASTER-DESIGN.md)
 - [ADRs](docs/adr/) · [Glossary](GLOSSARY.md) · [Agent playbook](DEFAULT-AGENT-PLAYBOOK.md)
 - [Machine entry point (llms.txt)](llms.txt)
 

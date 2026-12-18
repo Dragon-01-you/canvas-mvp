@@ -164,6 +164,7 @@ export function SpecimenDeck({
   const emptyWhy = card.sealed ? copy.libEmptyWrite : copy.libDraftWhy;
   const emptyHow = card.sealed ? copy.libEmptyWrite : copy.libDraftHow;
   const emptyBoundary = card.sealed ? copy.libEmptyWrite : copy.libDraftBoundary;
+  const emptyUnderstanding = card.sealed ? copy.libEmptyWrite : copy.libDraftUnderstanding;
 
   function handleDoubleClick(event) {
     const target = event.target;
@@ -240,6 +241,15 @@ export function SpecimenDeck({
                 value={card.boundary}
                 placeholder={emptyBoundary}
                 editing={editingField === "boundary"}
+                onStart={onStartEdit}
+                onCommit={onCommit}
+              />
+              <SpecimenCell
+                field="understanding"
+                label={copy.libUnderstanding}
+                value={card.understanding || ""}
+                placeholder={emptyUnderstanding}
+                editing={editingField === "understanding"}
                 onStart={onStartEdit}
                 onCommit={onCommit}
               />
