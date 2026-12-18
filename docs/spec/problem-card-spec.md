@@ -8,7 +8,7 @@
 
 两件事，同一分支交付：
 
-1. 把两套执行层技能包原样 vendor 进仓库（`mcp-canvas-app/skills/vendor/mattpocock`、`.../potato`），保留 LICENSE / README / SOURCE.md；只作为 Agent 可读的可替换执行层，不接进产品代码。
+1. 把两套执行层技能包原样 vendor（第三方代码原样拷进仓库）到（`mcp-canvas-app/skills/vendor/mattpocock`、`.../potato`），保留 LICENSE / README / SOURCE.md；只作为 Agent 可读的可替换执行层，不接进产品代码。
 2. 用 Matt Pocock 的流程（grill → spec → tickets → implement + tdd → code-review）做一个零后端、零外网的单页小工具 `problem-card`：输入一句模糊问题，用六格把问题问清楚，存 localStorage，导出 Markdown，核心逻辑有测试。
 
 ## User Stories
@@ -31,14 +31,14 @@
 - 六格固定为 `who / scene / blocker / success / context / benchmark`，顺序即追问顺序；schema 是唯一真源，界面与导出都从它生成，避免三处各写一遍。
 - 空格子不阻塞导出，导出时渲染为 `_待补_`，并在导出头部标注完整度，避免「假装想清楚了」。
 - localStorage 只存一份草稿（单 key），损坏的 JSON 视为没有草稿而不是抛错；不引入版本迁移逻辑（当前只有一个版本）。
-- 导出走 Blob 下载 `.md`；不使用剪贴板 API（`file://` 与部分浏览器下不可用）。
+- 导出走 Blob（浏览器内存中的二进制对象）下载 `.md`；不使用剪贴板 API（`file://` 与部分浏览器下不可用）。
 - 不引入构建步骤、不引入依赖：浏览器原生 ES 模块加载，Node 用 `node --test` 直接跑。
 - 已知取舍：原生 ES 模块在 `file://` 下会被 CORS 拦，所以用静态服务器打开，而不是为双击打开再造一个单文件打包。
 
 ## Testing Decisions
 
 - 只测外部行为：给定输入，看规范化结果与导出的 Markdown 文本，不断言内部函数调用或私有结构。
-- 测试两处 seam：`schema`（六格定义与规范化 / 完整度）与 `markdown`（导出文本）。DOM 绑定层不测：它只是把纯函数接到事件上，用真实浏览器手工验证。
+- 测试两处 seam（可测试的公开边界）：`schema`（六格定义与规范化 / 完整度）与 `markdown`（导出文本）。DOM 绑定层不测：它只是把纯函数接到事件上，用真实浏览器手工验证。
 - 期望值来自手写样例（已知好的 Markdown 文本），不由实现反推，避免自证。
 - 先跑红再跑绿：每个 seam 先写失败测试，再写最小实现。
 

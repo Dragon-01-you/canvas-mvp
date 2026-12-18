@@ -70,7 +70,11 @@ function renderFields() {
 
 function renderStatus() {
   const state = completeness(card);
-  statusLine.classList.toggle("ready", state.ready);
+  statusLine.classList.toggle("ready", state.ready && card.problem !== "");
+  if (state.ready && card.problem === "") {
+    statusLine.textContent = "六格填满了，但问题原话还空着，先写一句再导出。";
+    return;
+  }
   if (state.ready) {
     statusLine.textContent = "六格都填满了，可以导出拿去开工单。";
     return;
@@ -95,23 +99,27 @@ function download() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = fileNameOf(card);
+  link.download = fileNameOf();
   document.body.append(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  // 立刻 revoke 会让一部分浏览器拿不到内容，落出 0 字节文件；等下载启动后再释放。
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 problemInput.value = card.problem;
 problemInput.addEventListener("input", () => {
   card = normalizeCard({ ...card, problem: problemInput.value });
   scheduleSave();
+  renderStatus();
 });
 
 exportButton.addEventListener("click", download);
 
 clearButton.addEventListener("click", () => {
   if (!window.confirm("清空这张问题卡？本地草稿一并删掉。")) return;
+  // 先掐掉挂起的保存，否则 250ms 后它会把空草稿写回去，还把「已清空」覆盖成「已存到本机」。
+  window.clearTimeout(saveTimer);
   card = createEmptyCard();
   problemInput.value = "";
   for (const [key, input] of inputs) input.value = card[key];

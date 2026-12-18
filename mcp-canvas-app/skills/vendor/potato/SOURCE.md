@@ -4,7 +4,7 @@
 - Vendor commit：`87ef4584b934772a7eaeb3d6ecc2b9407fa611e8`
 - License：MIT（见同目录 `LICENSE`，Copyright (c) 2026 Chee-0806）
 - Vendor 日期：2026-12-18
-- 文件数：86（`git archive` 导出的全部受版本控制文件，未做任何增删改）
+- 文件数：上游 85（`git archive` 导出的全部受版本控制文件，未做任何增删改）；本文件 `SOURCE.md` 为 vendor 时新增，不计入 85
 - 校验方式：`diff -r --exclude=.git <上游浅克隆> mcp-canvas-app/skills/vendor/potato` 无差异
 
 ## 这是什么

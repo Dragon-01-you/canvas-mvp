@@ -14,7 +14,7 @@ export const FIELDS = Object.freeze([
 
 export const FIELD_KEYS = Object.freeze(FIELDS.map((field) => field.key));
 
-/** 只留 schema 认识的键，值统一成去首尾空白的字符串。 */
+/** 新建一张空卡：问题原话可以后补，六格一律从空开始。 */
 export function createEmptyCard(problem = "") {
   const card = { problem: String(problem ?? "") };
   for (const key of FIELD_KEYS) card[key] = "";
@@ -25,7 +25,7 @@ function textOf(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** 外部输入（localStorage、粘贴、旧草稿）进来先过这一层，界面与导出只见规范形态。 */
+/** 外部输入（localStorage、粘贴、旧草稿）进来先过这一层：只留 schema 认识的键，值去首尾空白。 */
 export function normalizeCard(input) {
   const source = input && typeof input === "object" ? input : {};
   const card = createEmptyCard(textOf(source.problem));
@@ -35,12 +35,12 @@ export function normalizeCard(input) {
 
 /** 空格子不拦着用，只把「还差哪几格」摊开，免得把没想清楚当成想清楚了。 */
 export function completeness(card) {
-  const filled = FIELDS.filter((field) => textOf(card && card[field.key]) !== "").length;
+  const missing = FIELDS.filter((field) => textOf(card && card[field.key]) === "");
   return {
-    filled,
+    filled: FIELDS.length - missing.length,
     total: FIELDS.length,
-    ready: filled === FIELDS.length,
-    missing: FIELDS.filter((field) => textOf(card && card[field.key]) === "").map((field) => field.label),
+    ready: missing.length === 0,
+    missing: missing.map((field) => field.label),
   };
 }
 

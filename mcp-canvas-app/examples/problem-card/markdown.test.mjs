@@ -85,6 +85,18 @@ test("没填的格子导出成待补标记，头部标出还差哪几格，标�
   );
 });
 
-test("导出文件名按本地日期生成，同一天多张卡不会互相覆盖成无名文件", () => {
-  assert.equal(fileNameOf({}, new Date("2026-12-18T10:00:00+08:00")), "问题卡-2026-12-18.md");
+test("导出文件名按本地日期生成", () => {
+  assert.equal(fileNameOf(new Date("2026-12-18T10:00:00+08:00")), "问题卡-2026-12-18.md");
+});
+
+test("原话里的换行不会把标题截断，也不会多长出小节", () => {
+  const md = toMarkdown({ problem: "说不清\n真正要做什么", who: "刚接手的实习生" });
+  assert.equal(md.split("\n")[0], "# 问题卡：说不清 真正要做什么");
+  assert.equal(md.match(/^## /gm).length, 6);
+});
+
+test("格子内容以井号开头时不会伪造出第七个小节", () => {
+  const md = toMarkdown({ who: "## 谁", scene: "# 随便写点" });
+  assert.equal(md.match(/^## /gm).length, 6);
+  assert.ok(md.includes("## 谁\n\n\\## 谁"), "以井号开头的正文要转义后原样保留");
 });

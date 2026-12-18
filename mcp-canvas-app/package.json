@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node test/smoke.test.mjs",
-    "test:problem-card": "node --test examples/problem-card/*.test.mjs"
+    "test:problem-card": "node --test examples/problem-card/schema.test.mjs examples/problem-card/markdown.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",

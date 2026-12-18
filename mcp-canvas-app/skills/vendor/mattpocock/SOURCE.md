@@ -4,7 +4,7 @@
 - Vendor commit：`349eb107553f051004ac8fb48323ba4e0e804193`
 - License：MIT（见同目录 `LICENSE`，Copyright (c) 2026 Matt Pocock）
 - Vendor 日期：2026-12-18
-- 文件数：239（`git archive` 导出的全部受版本控制文件，未做任何增删改）
+- 文件数：上游 239（`git archive` 导出的全部受版本控制文件，未做任何增删改）；本文件 `SOURCE.md` 为 vendor 时新增，不计入 239
 - 校验方式：`diff -r --exclude=.git <上游浅克隆> mcp-canvas-app/skills/vendor/mattpocock` 无差异
 
 ## 这是什么
