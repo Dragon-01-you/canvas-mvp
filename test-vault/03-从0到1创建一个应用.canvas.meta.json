@@ -1,0 +1,84 @@
+{
+  "version": 2,
+  "permissionMode": "smart_guard",
+  "nodesMeta": {
+    "step01": {
+      "role": "card",
+      "archiveTier": "open",
+      "origin": {
+        "kind": "ai",
+        "ref": "apply_layout_ops"
+      }
+    },
+    "step02": {
+      "role": "card",
+      "archiveTier": "open",
+      "origin": {
+        "kind": "ai",
+        "ref": "apply_layout_ops"
+      }
+    },
+    "step03": {
+      "role": "card",
+      "archiveTier": "open",
+      "origin": {
+        "kind": "ai",
+        "ref": "apply_layout_ops"
+      }
+    },
+    "method01": {
+      "role": "card",
+      "archiveTier": "open",
+      "origin": {
+        "kind": "ai",
+        "ref": "apply_layout_ops"
+      }
+    },
+    "branch_teach": {
+      "role": "draft",
+      "archiveTier": "open",
+      "origin": {
+        "kind": "ai",
+        "ref": "apply_layout_ops"
+      }
+    },
+    "branch_draft": {
+      "role": "draft",
+      "archiveTier": "open",
+      "origin": {
+        "kind": "ai",
+        "ref": "apply_layout_ops"
+      }
+    }
+  },
+  "edgesMeta": {
+    "e_01_02": {
+      "route": "ortho",
+      "semantic": "derive",
+      "strength": "solid"
+    },
+    "e_02_03": {
+      "route": "ortho",
+      "semantic": "derive",
+      "strength": "solid"
+    },
+    "e_03_method": {
+      "route": "ortho",
+      "semantic": "derive",
+      "strength": "solid"
+    },
+    "e_teach_02": {
+      "route": "curve",
+      "semantic": "pending",
+      "strength": "dashed"
+    },
+    "e_draft_03": {
+      "route": "curve",
+      "semantic": "pending",
+      "strength": "dashed"
+    }
+  },
+  "proposals": [],
+  "pendingOps": [],
+  "annotations": []
+}

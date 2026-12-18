@@ -1,0 +1,105 @@
+{
+  "nodes": [
+    {
+      "id": "step01",
+      "type": "text",
+      "x": 40,
+      "y": 40,
+      "width": 380,
+      "height": 220,
+      "text": "第 1 步｜一句话问题\n谁，在什么场景，被什么挡住？\n只写一句，不超过 40 字。\n先写你的版本，我不替你补。"
+    },
+    {
+      "id": "step02",
+      "type": "text",
+      "x": 464,
+      "y": 40,
+      "width": 380,
+      "height": 220,
+      "text": "第 2 步｜说清问题\n六格：谁 / 场景 / 问题 / 成功标准 / 上下文 / 对标。\n缺哪格问哪格；成功标准要能被第三个人判定。"
+    },
+    {
+      "id": "step03",
+      "type": "text",
+      "x": 880,
+      "y": 40,
+      "width": 380,
+      "height": 220,
+      "text": "第 3 步｜说清理解\n是什么 / 为什么值得做 / 边界在哪。\n脱稿讲一遍；边界至少写一条「这次不做什么」。"
+    },
+    {
+      "id": "method01",
+      "type": "text",
+      "x": 1304,
+      "y": 40,
+      "width": 380,
+      "height": 220,
+      "text": "方法卡占位\n什么情况下用：____\n步骤：____\n证据：____\n版本：v0.1（待本人手写边界）"
+    },
+    {
+      "id": "branch_teach",
+      "type": "text",
+      "x": 464,
+      "y": 344,
+      "width": 380,
+      "height": 180,
+      "text": "教学分支｜教练追问\n先问后讲：一次只问 1 个问题；讲解前先让人复述；Agent 只预演，过关由真人确认。"
+    },
+    {
+      "id": "branch_draft",
+      "type": "text",
+      "x": 880,
+      "y": 344,
+      "width": 380,
+      "height": 180,
+      "text": "草稿分支｜随手记\n猜测、反例、待验证数据先放这里，不混入主线；每条写来源与日期。"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_01_02",
+      "fromNode": "step01",
+      "toNode": "step02",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "过关后进入"
+    },
+    {
+      "id": "e_02_03",
+      "fromNode": "step02",
+      "toNode": "step03",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "过关后进入"
+    },
+    {
+      "id": "e_03_method",
+      "fromNode": "step03",
+      "toNode": "method01",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "沉淀候选"
+    },
+    {
+      "id": "e_teach_02",
+      "fromNode": "branch_teach",
+      "toNode": "step02",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "label": "教学追问"
+    },
+    {
+      "id": "e_draft_03",
+      "fromNode": "branch_draft",
+      "toNode": "step03",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "toEnd": "arrow",
+      "label": "草稿暂存"
+    }
+  ]
+}
