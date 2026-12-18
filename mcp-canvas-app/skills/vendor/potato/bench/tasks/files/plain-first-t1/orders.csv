@@ -1,0 +1,7 @@
+order_id,customer,amount
+1001,alice,99.00
+1002,bob,128.50
+1001,alice,99.00
+1003,carol,45.00
+1004,dave,210.00
+1002,bob,128.50

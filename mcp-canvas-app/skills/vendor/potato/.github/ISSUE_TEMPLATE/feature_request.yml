@@ -1,0 +1,22 @@
+name: 新技能 / 改进建议
+description: 提议新增一个 potato 技能，或改进现有技能
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你遇到的真实场景
+      description: 用你自己的原话写，越具体越好。不要写「希望 AI 更聪明」这类笼统描述。
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 现在裸模型会怎么处理，哪里不够
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你想要的技能行为（如果已经想好）
+      description: 可以是步骤草稿；没想好就留空，我们先用 /potato-interview 问一轮。

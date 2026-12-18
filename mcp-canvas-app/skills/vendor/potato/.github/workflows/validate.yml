@@ -1,0 +1,37 @@
+name: validate-skills
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run repository checks
+        run: python3 scripts/validate.py
+      - name: Negative tests (breakage must be caught)
+        run: python3 scripts/negative_test.py
+
+      - name: Check manual skill boundaries
+        run: python3 bench/run.py trigger --policy-only
+      - name: Bench regression tests
+        run: python3 -m unittest discover -s bench -p 'test_*.py'
+
+  trigger:
+    env:
+      HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run trigger tests
+        if: env.HAS_API_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 bench/run.py trigger
+      - name: Trigger tests skipped (no API key)
+        if: env.HAS_API_KEY != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY 未配置，跳过触发测试。在 Settings → Secrets 里添加后即可启用。"

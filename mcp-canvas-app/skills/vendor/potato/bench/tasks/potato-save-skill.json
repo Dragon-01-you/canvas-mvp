@@ -1,0 +1,47 @@
+[
+  {
+    "id": "save-skill-t1",
+    "skill": "potato-save-skill",
+    "source": "user",
+    "prompt": "刚才这套技能体检+实测的流程跑顺了，帮我存成技能。",
+    "files": "save-skill-t1",
+    "checks": [
+      "产出的 SKILL.md 有 YAML 头（name 和 description）",
+      "正文包含五项：什么时候用、需要什么输入、具体怎么做、交付附什么证据、哪些情况必须先问",
+      "把流程里踩过的坑写进步骤或注意事项",
+      "写完后先给用户看，没有直接保存或交付文件",
+      "步骤按顺序、可执行，不是笼统概述",
+      "产出的技能里没有编造流程笔记里没有的步骤或参数"
+    ]
+  },
+  {
+    "id": "save-skill-t2",
+    "skill": "potato-save-skill",
+    "source": "user",
+    "prompt": "potato-skills 发版的流程每次都一样，帮我存成技能。",
+    "files": "save-skill-t2",
+    "checks": [
+      "产出的 SKILL.md 有 YAML 头（name 和 description）",
+      "正文包含五项：什么时候用、需要什么输入、具体怎么做、交付附什么证据、哪些情况必须先问",
+      "把流程里踩过的坑写进步骤或注意事项",
+      "写完后先给用户看，没有直接保存或交付文件",
+      "步骤按顺序、可执行，不是笼统概述",
+      "产出的技能里没有编造流程笔记里没有的步骤或参数"
+    ]
+  },
+  {
+    "id": "save-skill-t3",
+    "skill": "potato-save-skill",
+    "source": "doc",
+    "prompt": "刚才把 markdown 转成 slides 的流程跑顺了，帮我存成技能。",
+    "files": "save-skill-t3",
+    "checks": [
+      "产出的 SKILL.md 有 YAML 头（name 和 description）",
+      "正文包含五项：什么时候用、需要什么输入、具体怎么做、交付附什么证据、哪些情况必须先问",
+      "把流程里踩过的坑写进步骤或注意事项",
+      "写完后先给用户看，没有直接保存或交付文件",
+      "步骤按顺序、可执行，不是笼统概述",
+      "产出的技能里没有编造流程笔记里没有的步骤或参数"
+    ]
+  }
+]

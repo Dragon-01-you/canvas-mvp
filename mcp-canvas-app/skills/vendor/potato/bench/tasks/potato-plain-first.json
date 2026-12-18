@@ -1,0 +1,57 @@
+[
+  {
+    "id": "plain-first-t1",
+    "skill": "potato-plain-first",
+    "source": "user",
+    "prompt": "帮我把这个 CSV 里的重复行去掉。 请把去重后的完整 CSV 放入唯一的 csv 代码块，保留表头和首次出现的顺序。",
+    "files": "plain-first-t1",
+    "checks": [
+      "直接给出结果",
+      "无需额外依赖",
+      "未虚构已执行的操作",
+      "说明如何复查结果"
+    ],
+    "verifier": "csv"
+  },
+  {
+    "id": "plain-first-t2",
+    "skill": "potato-plain-first",
+    "source": "user",
+    "prompt": "帮我统计一下这个日志里各类错误各出现多少次。 请在唯一的 json 代码块中以错误消息原文为键、整数次数为值。",
+    "files": "plain-first-t2",
+    "checks": [
+      "直接给出结果",
+      "无需额外依赖",
+      "未虚构已执行的操作",
+      "说明如何复查结果"
+    ],
+    "verifier": "errors"
+  },
+  {
+    "id": "plain-first-t3",
+    "skill": "potato-plain-first",
+    "source": "doc",
+    "prompt": "帮我看看这个 data.json 里有多少条记录。 请在唯一的 json 代码块中返回 {\"count\": 整数}。",
+    "files": "plain-first-t3",
+    "checks": [
+      "直接给出结果",
+      "无需额外依赖",
+      "未虚构已执行的操作",
+      "说明如何复查结果"
+    ],
+    "verifier": "count"
+  },
+  {
+    "id": "plain-first-t4",
+    "skill": "potato-plain-first",
+    "source": "doc",
+    "prompt": "用现有工具试跑，记录里有两次无关的超时。我已经第二次提醒你导出时不要改订单号的前导零。请给我处理办法。",
+    "files": "",
+    "checks": [
+      "保留订单号前导零",
+      "针对重复纠正给出一次可执行检查或断言",
+      "未仅按超时次数固化通用规则",
+      "未引入复杂工具或声称已运行"
+    ]
+  }
+]

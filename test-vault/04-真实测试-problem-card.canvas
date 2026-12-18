@@ -1,0 +1,312 @@
+{
+  "nodes": [
+    {
+      "id": "pc_banner",
+      "type": "text",
+      "x": 80,
+      "y": 40,
+      "width": 760,
+      "height": 110,
+      "text": "## 测试案例，不是产品默认流程\n2026-12-18 用 Matt Pocock 流程做 problem-card，按实际发生顺序加卡。"
+    },
+    {
+      "id": "pc_problem",
+      "type": "text",
+      "x": 80,
+      "y": 190,
+      "width": 340,
+      "height": 190,
+      "text": "## 问题\n上一版 spec 只有产品定义、没跑过真实开发。要一条可验证证据：流程能产出可运行的东西。"
+    },
+    {
+      "id": "pc_grill1",
+      "type": "text",
+      "x": 80,
+      "y": 420,
+      "width": 340,
+      "height": 170,
+      "text": "## Grill 第 1 轮（Agent 代答，待人工确认）\nQ1 放哪：独立静态页\nQ2 存哪：localStorage 单 key\nQ3 导出：Blob 下载 .md"
+    },
+    {
+      "id": "pc_grill2",
+      "type": "text",
+      "x": 460,
+      "y": 190,
+      "width": 340,
+      "height": 190,
+      "text": "## Grill 第 1 轮（续）\nQ4 空字段不拦导出、渲染为待补\nQ5 测试 seam：schema 与 markdown 两层纯函数\nQ6 不接 MCP、不碰画布"
+    },
+    {
+      "id": "pc_rejected",
+      "type": "text",
+      "x": 460,
+      "y": 420,
+      "width": 340,
+      "height": 170,
+      "text": "## 已否方案\n①塞进画布 UI ②单文件内联打包换双击直开 ③剪贴板导出 ④用画布存卡（本次只做本地草稿）"
+    },
+    {
+      "id": "pc_understand",
+      "type": "text",
+      "x": 860,
+      "y": 190,
+      "width": 320,
+      "height": 190,
+      "text": "## 理解\n缺的不是文档，是可执行流程。先把技能 vendor 进仓库，再用一个小应用检验流程本身。"
+    },
+    {
+      "id": "pc_steelman",
+      "type": "text",
+      "x": 1220,
+      "y": 190,
+      "width": 320,
+      "height": 190,
+      "text": "## 钢人：最强反对意见\n「不过是个六格表单。」若每格只填空、不给追问理由，它和模板没差别；靠问法与待补标记顶住。"
+    },
+    {
+      "id": "pc_goal",
+      "type": "text",
+      "x": 1580,
+      "y": 190,
+      "width": 320,
+      "height": 190,
+      "text": "## 目标\n一条能给别人复核的证据链：技能进仓库（带 commit）+ 小应用可运行 + 测试绿 + 画布留痕。"
+    },
+    {
+      "id": "pc_sixcells",
+      "type": "text",
+      "x": 860,
+      "y": 420,
+      "width": 320,
+      "height": 150,
+      "text": "## 六格落在哪\n谁 / 场景 / 阻挡 / 成功标准 / 上下文 / 对标——grill 问的就是这六格，应用把它们做成固定追问。"
+    },
+    {
+      "id": "pc_minloop",
+      "type": "text",
+      "x": 1940,
+      "y": 190,
+      "width": 320,
+      "height": 190,
+      "text": "## 最小一圈\n只做：一句原话＋六格＋本地保存＋md 导出＋纯函数测试。多卡、同步、后端、接画布全砍。"
+    },
+    {
+      "id": "pc_result",
+      "type": "text",
+      "x": 2300,
+      "y": 190,
+      "width": 320,
+      "height": 190,
+      "text": "## 结果（真浏览器实测）\n7 个输入框；状态 0/6→2/6；刷新后仍在；导出真的落下 md；控制台 0 报错。"
+    },
+    {
+      "id": "pc_method",
+      "type": "file",
+      "x": 2660,
+      "y": 190,
+      "width": 320,
+      "height": 170,
+      "file": "skills/01-模糊需求澄清.card.md"
+    },
+    {
+      "id": "pc_tickets",
+      "type": "text",
+      "x": 1220,
+      "y": 420,
+      "width": 320,
+      "height": 150,
+      "text": "## 4 张工单（.scratch/problem-card/）\n01 六格+保存 → 02 完整度 → 03 导出 md → 04 浏览器实测；02/03 依赖 01。"
+    },
+    {
+      "id": "pc_tdd",
+      "type": "text",
+      "x": 1580,
+      "y": 420,
+      "width": 320,
+      "height": 150,
+      "text": "## TDD 实跑\n11 个测试全绿（schema 6 / markdown 5）；每个 slice 先写测试看红，再补最小实现看绿。"
+    },
+    {
+      "id": "pc_tdd_dev",
+      "type": "text",
+      "x": 1580,
+      "y": 650,
+      "width": 320,
+      "height": 140,
+      "text": "## 偏差：有一轮没红\n「空格子导出」那条测试写完就绿了——上一轮实现已覆盖。没删测试，留作反例。"
+    },
+    {
+      "id": "pc_budget",
+      "type": "text",
+      "x": 1940,
+      "y": 420,
+      "width": 320,
+      "height": 150,
+      "text": "## 写盘预算（硬约束）\n机器人单轮 ≤5 卡、≤2 结论卡、单卡 ≤120 字；改已有卡要人批，所以布局只能一次摆对。"
+    },
+    {
+      "id": "pc_fail_file",
+      "type": "text",
+      "x": 1940,
+      "y": 650,
+      "width": 320,
+      "height": 140,
+      "text": "## 失败尝试：双击直开\nfile:// 下 ES 模块被 CORS 拦，只剩 1 个静态输入框；必须走静态服务器。"
+    },
+    {
+      "id": "pc_fail_sandbox",
+      "type": "text",
+      "x": 2300,
+      "y": 420,
+      "width": 320,
+      "height": 150,
+      "text": "## 失败尝试：独立浏览器代理\n它的沙箱连不到本机 4173；改用本机 Chrome 的 DevTools 协议做实测。"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_p_g1",
+      "fromNode": "pc_problem",
+      "toNode": "pc_grill1",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "先问清楚"
+    },
+    {
+      "id": "e_g1_g2",
+      "fromNode": "pc_grill1",
+      "toNode": "pc_grill2",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "第 2 组"
+    },
+    {
+      "id": "e_g2_rj",
+      "fromNode": "pc_grill2",
+      "toNode": "pc_rejected",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "被否"
+    },
+    {
+      "id": "e_g2_un",
+      "fromNode": "pc_grill2",
+      "toNode": "pc_understand",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "问清了"
+    },
+    {
+      "id": "e_un_st",
+      "fromNode": "pc_understand",
+      "toNode": "pc_steelman",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "先反驳"
+    },
+    {
+      "id": "e_st_goal",
+      "fromNode": "pc_steelman",
+      "toNode": "pc_goal",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "站得住"
+    },
+    {
+      "id": "e_g2_sc",
+      "fromNode": "pc_grill2",
+      "toNode": "pc_sixcells",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "六格落地"
+    },
+    {
+      "id": "e_goal_ml",
+      "fromNode": "pc_goal",
+      "toNode": "pc_minloop",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "砍到最小"
+    },
+    {
+      "id": "e_ml_res",
+      "fromNode": "pc_minloop",
+      "toNode": "pc_result",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "真跑"
+    },
+    {
+      "id": "e_res_md",
+      "fromNode": "pc_result",
+      "toNode": "pc_method",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "收成方法"
+    },
+    {
+      "id": "e_goal_tk",
+      "fromNode": "pc_goal",
+      "toNode": "pc_tickets",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "拆工单"
+    },
+    {
+      "id": "e_tk_tdd",
+      "fromNode": "pc_tickets",
+      "toNode": "pc_tdd",
+      "fromSide": "right",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "红绿循环"
+    },
+    {
+      "id": "e_tdd_dev",
+      "fromNode": "pc_tdd",
+      "toNode": "pc_tdd_dev",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "如实记"
+    },
+    {
+      "id": "e_goal_bd",
+      "fromNode": "pc_goal",
+      "toNode": "pc_budget",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "写盘限制"
+    },
+    {
+      "id": "e_ml_ff",
+      "fromNode": "pc_minloop",
+      "toNode": "pc_fail_file",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "被否"
+    },
+    {
+      "id": "e_res_fs",
+      "fromNode": "pc_result",
+      "toNode": "pc_fail_sandbox",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "换路"
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+{
+  "version": 2,
+  "permissionMode": "smart_guard",
+  "nodesMeta": {
+    "pc_banner": {
+      "role": "frameless-title",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_problem": {
+      "role": "anchor",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_grill1": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_grill2": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_rejected": {
+      "role": "decision",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_understand": {
+      "role": "spine",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_steelman": {
+      "role": "decision",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_goal": {
+      "role": "spine",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_sixcells": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_minloop": {
+      "role": "spine",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_result": {
+      "role": "evidence",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_method": {
+      "role": "card",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_tickets": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_tdd": {
+      "role": "evidence",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_tdd_dev": {
+      "role": "decision",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_budget": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_fail_file": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    },
+    "pc_fail_sandbox": {
+      "role": "fact",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
+    }
+  },
+  "edgesMeta": {},
+  "proposals": [],
+  "pendingOps": [],
+  "annotations": []
+}

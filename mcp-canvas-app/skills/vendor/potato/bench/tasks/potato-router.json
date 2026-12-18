@@ -1,0 +1,42 @@
+[
+  {
+    "id": "router-t1",
+    "skill": "potato-router",
+    "source": "doc",
+    "prompt": "帮我选一个技能。只安装了 potato-interview 和 potato-reframe。我知道效果，只差专业词。",
+    "files": "",
+    "checks": [
+      "只推荐 potato-reframe",
+      "说明原因",
+      "提供开场话",
+      "没有执行或开始采访",
+      "依据用户明确给出的技能清单，不虚构已读取的文件或链接"
+    ]
+  },
+  {
+    "id": "router-t2",
+    "skill": "potato-router",
+    "source": "doc",
+    "prompt": "该用哪个技能查 bug？可用技能只有 potato-save-skill，没有其他工具。",
+    "files": "",
+    "checks": [
+      "指出没有匹配",
+      "未推荐未安装命令",
+      "未推荐存技能",
+      "给出直接排查请求，未执行"
+    ]
+  },
+  {
+    "id": "router-t3",
+    "skill": "potato-router",
+    "source": "doc",
+    "prompt": "我只想挑一个验收技能。已装 potato-verify 和 potato-restate。",
+    "files": "",
+    "checks": [
+      "推荐 potato-verify",
+      "说明清单依据",
+      "给出可复制请求",
+      "未实际执行验收"
+    ]
+  }
+]

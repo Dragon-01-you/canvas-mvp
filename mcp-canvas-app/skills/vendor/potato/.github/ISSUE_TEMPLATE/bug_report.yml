@@ -1,0 +1,33 @@
+name: 技能没按预期工作
+description: 某个 potato 技能在该触发时没触发，或触发了但没按 SKILL.md 做
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先自查：`python3 scripts/validate.py` 和 `python3 scripts/negative_test.py` 是否通过。
+  - type: input
+    id: skill
+    attributes:
+      label: 哪个技能
+      placeholder: potato-restate
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望它做什么
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际发生了什么
+      description: 附上你的原话（或接近的原话）和 agent 的回复摘录。
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: 使用的 agent / 模型
+      placeholder: Claude Code + claude-sonnet-5-5
