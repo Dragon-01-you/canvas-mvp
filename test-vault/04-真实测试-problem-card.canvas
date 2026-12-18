@@ -224,6 +224,15 @@
       "width": 320,
       "height": 150,
       "text": "## 教学分支：这套流程怎么讲\n先六格再动手；每步留一张可复核的卡；谁说做了什么，看 log.md 的「机器人」标记。"
+    },
+    {
+      "id": "pc_correction2",
+      "type": "text",
+      "x": 1940,
+      "y": 1080,
+      "width": 320,
+      "height": 150,
+      "text": "## 再更正：数字又变了\n修审查意见时补了 2 条转义测试，现在 13 条（schema 8 / markdown 5）；只增不改，数字每次都得再写一张。"
     }
   ],
   "edges": [
@@ -433,6 +442,15 @@
       "toSide": "top",
       "toEnd": "arrow",
       "label": "教学"
+    },
+    {
+      "id": "e_cor_cor2",
+      "fromNode": "pc_correction",
+      "toNode": "pc_correction2",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "又变了"
     }
   ]
 }

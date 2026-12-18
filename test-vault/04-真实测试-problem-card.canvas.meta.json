@@ -176,6 +176,13 @@
         "kind": "ai",
         "ref": "patch_canvas_nodes"
       }
+    },
+    "pc_correction2": {
+      "role": "evidence",
+      "origin": {
+        "kind": "ai",
+        "ref": "patch_canvas_nodes"
+      }
     }
   },
   "edgesMeta": {},
