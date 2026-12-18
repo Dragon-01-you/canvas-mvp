@@ -526,6 +526,24 @@ html[data-theme="dark"] {
 /* 远景朗读态标题：平时不占位，缩到 .zoom-far 才居中登场。 */
 .card-title-far { display: none; }
 
+/* 标题单行编辑：字号与重量跟卡面标题一致，落笔原地不跳版。 */
+.card-title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-bottom: 1px solid var(--orange);
+  background: transparent;
+  font-family: inherit;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  outline: none;
+}
+.card-title-input::placeholder { color: var(--ink-3); font-weight: 500; }
+
 /* 角色语义微圆点：6px，锚点 / 主干朱红，待定克制橙，其余中性灰。 */
 .card-dot {
   flex: none;
@@ -890,7 +908,11 @@ html[data-theme="dark"] {
   border-radius: 2px;
   background: rgba(250, 249, 246, 0.24);
   position: relative;
+  /* 整框都是拖动区：光标先说清这里能拖着走。 */
+  cursor: grab;
 }
+.frame-node:active { cursor: grabbing; }
+.react-flow__node-frame.selected .frame-node { border-color: var(--orange); }
 :root[data-theme="dark"] .frame-node { background: rgba(237, 234, 227, 0.03); }
 /* 远景反比加粗：缩到 0.38 时分组框的虚线仍切得出来。 */
 .frame-node { border-width: clamp(1px, calc(1px / var(--scale, 1)), 2.4px); }
@@ -1113,71 +1135,6 @@ html[data-theme="dark"] {
 }
 .question-item:hover { color: var(--ink); border-color: var(--hairline); }
 .empty-note { font-size: 12px; color: var(--ink-3); line-height: 1.6; }
-
-/* —— 左下过程草稿抽屉（半折不删，常驻入口） —— */
-.drawer-tab {
-  position: fixed;
-  left: 12px;
-  bottom: 16px;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: 2px;
-  background: var(--overlay);
-  color: var(--ink-2);
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  box-shadow: var(--shadow-float);
-}
-.drawer-tab:hover { color: var(--ink); }
-/* 抽屉为空也留一个低对比入口：不吵，但一直在。 */
-.drawer-tab[data-empty="true"] { color: var(--ink-3); border-style: dashed; box-shadow: none; background: transparent; }
-.drawer-count { font-family: var(--font-mono); color: var(--ink-3); }
-.drawer-panel { left: 12px; bottom: 56px; width: 288px; max-height: 46vh; overflow: auto; }
-.drawer-search { width: 100%; margin-bottom: 7px; }
-.drawer-empty { margin: 2px 0 4px; font-size: 12px; line-height: 1.6; color: var(--ink-3); }
-.drawer-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--hairline-soft);
-}
-.drawer-item:last-child { border-bottom: none; }
-.drawer-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 2px 4px;
-  border: none;
-  border-radius: 2px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.drawer-meta:hover { background: var(--hairline-soft); }
-.drawer-title {
-  font-size: 12px;
-  color: var(--ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.drawer-meta:hover .drawer-title { color: var(--ink); }
-.drawer-meta small {
-  font-size: var(--text-micro);
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.drawer-unfold { flex: none; padding: 3px 8px; font-size: var(--text-micro); }
 
 /* —— 前沿堆积一句微提示：不遮卡片，不弹窗 —— */
 .frontier-hint {
@@ -3441,9 +3398,6 @@ html[data-theme="dark"] {
   .dock-zoom { min-width: 34px; font-size: 11px; padding: 0 2px; }
   .dock-sep { margin: 0; }
   .detective-dot { margin: 0 2px; }
-  /* 抽屉入口挪到工具坞上方，避免和居中工具坞抢同一行 */
-  .drawer-tab { left: 8px; bottom: 52px; padding: 4px 8px; font-size: 11px; }
-  .drawer-panel { left: 8px; bottom: 88px; width: calc(100vw - 16px); max-height: 52vh; }
   .spotlight-bar {
     left: 8px;
     right: 8px;

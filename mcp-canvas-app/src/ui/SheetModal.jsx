@@ -85,7 +85,9 @@ export function SheetModal({
   );
   const canEdit = isNode && !isPdf && !isCodeDoc && metaEntry.locked !== true;
   const original = String(node?.data?.text || "");
-  const title = titleOf(original || file, 62) || (isPdf ? "纸面文档" : "未命名卡");
+  const title = String(node?.data?.title || "").trim()
+    || titleOf(original || file, 62)
+    || (isPdf ? "纸面文档" : "未命名卡");
 
   const [draft, setDraft] = useState(original);
   const [mode, setMode] = useState("preview");

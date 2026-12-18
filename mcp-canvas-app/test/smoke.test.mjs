@@ -20,12 +20,15 @@ import {
   isBlueprint,
   remapStackEdges,
   titleOf,
+  toCanvas,
+  toFlowNodes,
   zoomTierOf,
 } from "../src/ui/canvas-model.js";
 import { sanitizeBlueprintSvg } from "../src/core/blueprint.js";
 import {
   ROLES,
   buildKnowledgeCardMarkdown,
+  cardTitleOf,
   createEmptyMeta,
   findPlaceholderHit,
   nextMinorVersion,
@@ -1937,7 +1940,36 @@ async function main() {
     assert.ok(cardNodeSource.includes('placeholder="写点什么。"'), "卡片编辑占位不是中立的「写点什么。」");
     assert.ok(cardNodeSource.includes("cardFlagOf"), "CardNode 没有走统一状态标函数");
     assert.ok(appSource.includes("拍板这条"), "右键菜单缺少中立的「拍板这条」");
-    assert.ok(appSource.includes("已折起｜暂存"), "抽屉标签没有改成中立的「已折起｜暂存」");
+    assert.equal(appSource.includes("过程草稿"), false, "App.jsx 还挂着过程草稿面板");
+    assert.ok(cardNodeSource.includes("card-title-input") && cardNodeSource.includes("updateTitle"), "卡片标题没有独立的单行编辑入口");
+    assert.ok(appSource.includes("function updateTitle"), "App 没有 updateTitle");
+    assert.ok(appSource.includes("onNodeDragStart={handleNodeDragStart}"), "分组拖动没有接整组移动");
+
+    // 标题走侧车：校对后原样保留，而 .canvas 的官方键一个不多。
+    const titledMeta = reconcileMeta(
+      { nodes: [{ id: "titled-1", type: "text", x: 0, y: 0, width: 300, height: 160, text: "正文一段" }], edges: [] },
+      { nodesMeta: { "titled-1": { title: "  单行   标题  " } } },
+    );
+    assert.equal(titledMeta.nodesMeta["titled-1"].title, "单行 标题", "标题没有进侧车白名单或被清洗掉");
+    assert.equal(cardTitleOf("  多余的   空白 "), "多余的 空白", "标题没有收成单行");
+    assert.equal(cardTitleOf("x".repeat(120)).length, 80, "标题没有截到 80 字");
+    const titledCanvas = toCanvas([{ id: "titled-1", type: "card", position: { x: 0, y: 0 }, style: { width: 300, height: 160 }, data: { text: "正文一段", title: "单行标题" } }], []);
+    assert.equal("title" in titledCanvas.nodes[0], false, "标题漏进了 .canvas 官方键");
+
+    // 半折记录不再藏卡、分组可拖动、标题映射进卡片数据：都按视图层行为断言。
+    const viewProbe = toFlowNodes(
+      {
+        nodes: [
+          { id: "half-1", type: "text", x: 0, y: 0, width: 300, height: 160, text: "半折卡" },
+          { id: "grp-1", type: "group", x: 400, y: 0, width: 420, height: 300, label: "分组" },
+        ],
+        edges: [],
+      },
+      { nodesMeta: { "half-1": { archiveTier: "half", title: "侧车标题" }, "grp-1": { archiveTier: "open" } } },
+    );
+    assert.equal(viewProbe.find((n) => n.id === "half-1").hidden, false, "半折记录把卡片藏出了视野");
+    assert.equal(viewProbe.find((n) => n.id === "half-1").data.title, "侧车标题", "侧车标题没有映射到卡片数据");
+    assert.equal(viewProbe.find((n) => n.id === "grp-1").draggable, true, "分组节点仍不可拖动");
     assert.equal(cardFlagOf("decision", "rejected"), "已否决", "已否决仍被显示成别的状态");
     assert.equal(cardFlagOf("decision", ""), "待定", "普通 decision 卡的状态标被改坏了");
     assert.equal(cardFlagOf("decision", "locked"), "已拍板", "已拍板状态标被改坏了");

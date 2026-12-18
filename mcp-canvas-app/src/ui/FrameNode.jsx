@@ -1,12 +1,14 @@
 import { memo } from "react";
 
-/** 分组画框：只做底衬与标题，不接把手、不参与拖动，免得误以为能带走子卡。 */
+/**
+ * 分组容器：一层虚线底衬加一枚标题，整框可拖动。
+ * 起拖时 App 会认下框内卡片，一起挪；分组不写归属字段，卡片仍各存各的坐标。
+ */
 export const FrameNode = memo(function FrameNode({ data }) {
   return (
-    <div className="frame-node">
+    <div className="frame-node" title="拖动空心处：框内卡片整组一起走">
       <div className="frame-label" title={data.label}>
         {data.label}
-        {data.folded ? " · 半折" : ""}
       </div>
     </div>
   );

@@ -193,6 +193,11 @@ export function stackTitleOf(raw) {
   return String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
 }
 
+/** 卡片标题：单行、去首尾空白、最长 80 字，空值回退空串。 */
+export function cardTitleOf(raw) {
+  return String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
 /**
  * 判断一份元数据里的某个 ID 是不是牌堆代表。
  * .meta.json 的节点表与个别历史文件可能缺 role，所以两处都认。
@@ -289,6 +294,9 @@ function nodeMetaEntry(node, raw, idSet) {
   if (typeof raw.heightLocked === "boolean") entry.heightLocked = raw.heightLocked;
   if (str(raw.verifiedAt)) entry.verifiedAt = str(raw.verifiedAt);
   if (typeof raw.stale === "boolean") entry.stale = raw.stale;
+  // 标题独立于正文：.canvas 仍是一段纯正文，单行标题只在侧车里记一笔。
+  const cardTitle = cardTitleOf(raw.title);
+  if (cardTitle) entry.title = cardTitle;
   // —— 牌堆白名单：代表自己记标题与成员表，成员只记归属与归位参照 ——
   if (raw.role === "stack") {
     const title = stackTitleOf(raw.stackTitle);

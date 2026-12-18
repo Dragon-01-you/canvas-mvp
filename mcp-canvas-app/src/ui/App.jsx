@@ -29,6 +29,7 @@ import {
   computeAncestorSpotlight,
   estimateHeight,
   remapStackEdges,
+  nodeTitleOf,
   sideOfHandle,
   sourceHandleId,
   targetHandleId,
@@ -52,7 +53,6 @@ import { TopLeft, TopRight } from "./Chrome.jsx";
 import { Dock } from "./Dock.jsx";
 import { FileMenu } from "./FileMenu.jsx";
 import { DetectivePop } from "./DetectivePop.jsx";
-import { DraftDrawer } from "./DraftDrawer.jsx";
 import { CloseoutModal } from "./CloseoutModal.jsx";
 import { PERMISSION_LABEL } from "./labels.js";
 import { copyOf } from "./home-copy.js";
@@ -65,7 +65,6 @@ const EDGE_TYPES = { pill: PillEdge };
 const SAVE_DEBOUNCE_MS = 700;
 /** 窄栏阈值：宿主右栏 480px 与常见窄窗统一按 560px 收窄。 */
 const NARROW_MAX = 560;
-const DRAFT_DRAWER_LABEL = "已折起｜暂存";
 const BG_PATTERN_KEY = "cmv-bg-pattern";
 const PASTE_STEP = 32;
 
@@ -336,8 +335,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   const [showFiles, setShowFiles] = useState(false);
   const [canvases, setCanvases] = useState([]);
   const [showDetective, setShowDetective] = useState(false);
-  const [showDrawer, setShowDrawer] = useState(false);
-  const [drawerQuery, setDrawerQuery] = useState("");
   const [spotlightId, setSpotlightId] = useState("");
   const [showCloseout, setShowCloseout] = useState(false);
   const [pairedCard, setPairedCard] = useState(null);
@@ -379,6 +376,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   const searchInputRef = useRef(null);
   const searchQueryRef = useRef("");
   const searchIndexRef = useRef(0);
+  // 正在整组拖动的分组：起拖时记下框内成员，拖动期间跟着一起挪。
+  const groupDragRef = useRef(null);
 
   nodesRef.current = nodes;
   edgesRef.current = edges;
@@ -798,6 +797,48 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
   }
 
   /**
+   * 改标题：单行标题只落 .meta.json，.canvas 里仍是那段纯正文。
+   * 老卡没有独立标题时，若首行是 # 标题行，改名后把它挪进侧车，避免同一句话念两遍。
+   */
+  function updateTitle(nodeId, nextTitle) {
+    const node = nodesRef.current.find((item) => item.id === nodeId);
+    if (!node) return;
+    const entry = (metaRef.current.nodesMeta || {})[nodeId] || {};
+    if (entry.locked === true) {
+      notify("这张卡已锁定：先解锁再改标题");
+      return;
+    }
+    const value = String(nextTitle || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const hadTitle = Boolean(String(entry.title || "").trim());
+    if (value === String(entry.title || "")) return;
+    pushHistory();
+    let text = String(node.data?.text || "");
+    if (value && !hadTitle) {
+      // 老卡首行在当标题念。只有明确的 # 标题行才挪进侧车，避免标题与正文念两遍；
+      // 纯正文首行一个字都不删，改名后它继续留在正文里。
+      const lines = text.split("\n");
+      const idx = lines.findIndex((line) => line.trim());
+      if (idx >= 0 && /^#+\s/.test(lines[idx].trim())) {
+        text = lines.slice(idx + 1).join("\n").replace(/^\n+/, "");
+      }
+    }
+    setNodes((prev) => prev.map((item) => (
+      item.id === nodeId
+        ? { ...item, data: { ...item.data, title: value, text } }
+        : item
+    )));
+    setMeta((prev) => {
+      const nodesMeta = { ...prev.nodesMeta };
+      const next = { ...(nodesMeta[nodeId] || {}) };
+      if (value) next.title = value;
+      else delete next.title;
+      nodesMeta[nodeId] = next;
+      return { ...prev, nodesMeta };
+    });
+    markDirty();
+  }
+
+  /**
    * 手拉四角四边改尺寸：宽高落到 snap8 网格，最小 240×120，
    * 并在元数据里记 heightLocked：从这一刻起改字不再强行把高度缩回去。
    */
@@ -1048,7 +1089,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       data: {
         stackTitle: plan.title || title,
         memberIds: plan.memberIds,
-        memberTitles: picked.map((node) => titleOf(node.data?.text || node.data?.label || node.data?.file || "")),
+        memberTitles: picked.map((node) => nodeTitleOf(node)),
         collapsed: true,
         fanLayout: "grid",
         locked: false,
@@ -1218,9 +1259,32 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     updateText(nodeId, text);
   }
 
+  /**
+   * 分组拖动：起拖时先认下框里有哪些卡，整组一起挪。
+   * 只改坐标，不动归属与尺寸，也不写 foldedGroupId 之类的关联字段。
+   */
+  function handleNodeDragStart(event, node) {
+    if (!node || node.type !== "frame") {
+      groupDragRef.current = null;
+      return;
+    }
+    const box = { position: node.position, ...sizeOf(node) };
+    // 锁卡不跟着走：锁卡的坐标一变，整张画布保存会被服务端按下不落盘。
+    const childIds = nodesRef.current
+      .filter((item) => (
+        item.type !== "frame"
+        && item.id !== node.id
+        && !isLockedId(item.id)
+        && centerInsideBox(item, box)
+      ))
+      .map((item) => item.id);
+    groupDragRef.current = { id: node.id, childIds: new Set(childIds) };
+  }
+
   /** 拖放叠入：松手位置落在收起态牌堆外扩 8px 的热区里才认，不相干的拖动一律放过。 */
   function handleNodeDragStop(event, node) {
-    if (!node || !node.id || node.type === "stack") return;
+    groupDragRef.current = null;
+    if (!node || !node.id || node.type === "stack" || node.type === "frame") return;
     const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".react-flow__node-stack");
     const stackId = target ? String(target.getAttribute("data-id") || "") : "";
     if (!stackId || stackId === node.id) return;
@@ -1319,16 +1383,14 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       type: "frame",
       position: { x: snap8(pos.x), y: snap8(pos.y) },
       style: { width: 520, height: 420 },
-      draggable: false,
-      selectable: false,
-      data: { label: "新分组", folded: false },
+      data: { label: "新分组" },
     }]);
     setMeta((prev) => ({
       ...prev,
       nodesMeta: { ...prev.nodesMeta, [id]: { archiveTier: "open" } },
     }));
     markDirty();
-    notify("分组画框已放好：把草稿卡拖进去就行");
+    notify("分组容器已放好：往里拖卡，拖框时空心处整组一起走");
   }
 
   async function importDropped(file, flowPos) {
@@ -1421,73 +1483,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
-  async function unfold(nodeId) {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    const isGroup = node?.type === "frame";
-    const childIds = isGroup
-      ? nodesRef.current
-        .filter((item) => (metaRef.current.nodesMeta[item.id] || {}).foldedGroupId === nodeId)
-        .map((item) => item.id)
-      : [];
-
-    if (modeRef.current !== "live") {
-      pushHistory();
-      setNodes((prev) => prev.map((item) => {
-        if (!isGroup && item.id === nodeId) return { ...item, hidden: false };
-        if (isGroup && item.id === nodeId) {
-          return { ...item, hidden: false, style: { ...item.style, height: 420 }, data: { ...item.data, folded: false } };
-        }
-        if (isGroup && childIds.includes(item.id)) return { ...item, hidden: false };
-        return item;
-      }));
-      setMeta((prev) => {
-        const nodesMeta = { ...prev.nodesMeta };
-        nodesMeta[nodeId] = { ...(nodesMeta[nodeId] || {}), archiveTier: "open" };
-        for (const id of childIds) {
-          const entry = { ...(nodesMeta[id] || {}) };
-          delete entry.foldedGroupId;
-          entry.archiveTier = "open";
-          nodesMeta[id] = entry;
-        }
-        return { ...prev, nodesMeta };
-      });
-      setTimeout(() => selectNode(nodeId), 60);
-      return;
-    }
-
-    const ids = isGroup ? childIds : [nodeId];
-    try {
-      if (!ids.length) {
-        // 空分组没有子卡可展开：只把强度改回展开，随后随防抖落盘。
-        setNodes((prev) => prev.map((item) => (item.id === nodeId ? { ...item, hidden: false } : item)));
-        setMeta((prev) => ({
-          ...prev,
-          nodesMeta: { ...prev.nodesMeta, [nodeId]: { ...(prev.nodesMeta[nodeId] || {}), archiveTier: "open" } },
-        }));
-        markDirty();
-        setTimeout(() => selectNode(nodeId), 60);
-        return;
-      }
-      const result = await bridge.applyLayoutOps({
-        canvasPath: docRef.current.canvasPath,
-        expectedMtimeMs: docRef.current.mtimeMs,
-        actor: "human",
-        ops: [{ op: "unfold", nodeIds: ids }],
-      });
-      if (result && result.saved) {
-        docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
-        setDocInfo(docRef.current);
-        const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
-        applyLoad(fresh, { keepHistory: true });
-        notify("已从抽屉拿回画布");
-        setTimeout(() => selectNode(nodeId), 240);
-      }
-    } catch (err) {
-      notify(`展开失败：${err && err.message ? err.message : err}`);
-    }
-  }
-
-  // —— 前沿决策、半折抽屉与聚光灯 ——
+  // —— 前沿决策与聚光灯 ——
 
   function sizeOf(node) {
     return {
@@ -1503,15 +1499,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const cy = node.position.y + size.h / 2;
     return cx >= box.position.x && cx <= box.position.x + box.w
       && cy >= box.position.y && cy <= box.position.y + box.h;
-  }
-
-  /** 现有半折抽屉分组的 id：没有就返回空串，由调用方新建一个。 */
-  function drawerGroupIdOf() {
-    const nodesMeta = metaRef.current.nodesMeta || {};
-    const group = nodesRef.current.find((node) => (
-      node.type === "frame" && (nodesMeta[node.id] || {}).archiveTier === "half"
-    ));
-    return group ? group.id : "";
   }
 
   async function decideFrontier(nodeId) {
@@ -1577,195 +1564,49 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     }
   }
 
+  /** 否决一条分支：只改状态标，卡留在原处；id、坐标与连线一个不动。 */
   async function rejectBranch(nodeId) {
     const node = nodesRef.current.find((item) => item.id === nodeId);
     if (!node) return;
-    const isGroup = node.type === "frame";
 
     if (modeRef.current !== "live") {
       pushHistory();
       setNodes((prev) => prev.map((item) => (
         item.id === nodeId
-          ? { ...item, hidden: true, data: { ...item.data, frontierStatus: "rejected" } }
+          ? { ...item, data: { ...item.data, frontierStatus: "rejected" } }
           : item
       )));
       setMeta((prev) => ({
         ...prev,
         nodesMeta: {
           ...prev.nodesMeta,
-          [nodeId]: { ...(prev.nodesMeta[nodeId] || {}), frontierStatus: "rejected", archiveTier: "half" },
+          [nodeId]: { ...(prev.nodesMeta[nodeId] || {}), frontierStatus: "rejected" },
         },
       }));
-      setShowDrawer(true);
-      notify("已否掉并半折收进左下抽屉：id 还在，随时能拿回来");
+      notify("已否掉这条分支：卡留在原处，状态标改成「已否决」");
       return;
     }
 
     try {
       await saveNow();
-      const ops = [];
-      let drawerId = drawerGroupIdOf();
-      if (!isGroup && !drawerId) {
-        drawerId = newId();
-        ops.push({ op: "addGroup", id: drawerId, label: DRAFT_DRAWER_LABEL, width: 520, height: 420 });
-      }
-      ops.push(!isGroup && drawerId
-        ? { op: "rejectBranch", nodeId, into: drawerId }
-        : { op: "rejectBranch", nodeId });
       const result = await bridge.applyLayoutOps({
         canvasPath: docRef.current.canvasPath,
         expectedMtimeMs: docRef.current.mtimeMs,
         actor: "human",
-        ops,
+        ops: [{ op: "rejectBranch", nodeId }],
       });
       if (result && result.saved) {
         docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
         setDocInfo(docRef.current);
         const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
         applyLoad(fresh, { keepHistory: true });
-        setShowDrawer(true);
-        notify("已否掉并折进抽屉：节点 id 一个没删");
+        notify("已否掉这条分支：卡留在原处，节点 id 一个没删");
       } else if (result && result.conflict) {
         setConflictPath(result.conflictPath || "");
         setSaveState("conflict");
       }
     } catch (err) {
       notify(`否掉分支失败：${err && err.message ? err.message : err}`);
-    }
-  }
-
-  async function foldNode(nodeId) {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node) return;
-    const isGroup = node.type === "frame";
-    const groupBox = isGroup
-      ? { position: node.position, ...sizeOf(node) }
-      : null;
-    const children = isGroup
-      ? nodesRef.current.filter((item) => item.type !== "frame" && item.id !== nodeId && centerInsideBox(item, groupBox))
-      : [];
-    const label = titleOf(node.data?.text || node.data?.label || node.data?.file || "") || "这张卡";
-
-    if (modeRef.current !== "live") {
-      pushHistory();
-      setNodes((prev) => prev.map((item) => {
-        if (!isGroup && item.id === nodeId) return { ...item, hidden: true };
-        if (isGroup && item.id === nodeId) {
-          return { ...item, hidden: true, style: { ...item.style, height: 56 }, data: { ...item.data, folded: true } };
-        }
-        if (isGroup && children.some((child) => child.id === item.id)) return { ...item, hidden: true };
-        return item;
-      }));
-      setMeta((prev) => {
-        const nodesMeta = { ...prev.nodesMeta };
-        nodesMeta[nodeId] = { ...(nodesMeta[nodeId] || {}), archiveTier: "half" };
-        if (isGroup) {
-          for (const child of children) {
-            nodesMeta[child.id] = { ...(nodesMeta[child.id] || {}), foldedGroupId: nodeId, archiveTier: "half" };
-          }
-        }
-        return { ...prev, nodesMeta };
-      });
-      setShowDrawer(true);
-      notify(`已半折收进抽屉：${label}（id 没删）`);
-      return;
-    }
-
-    if (isGroup && !children.length) {
-      notify("这个分组里还没有卡：先拖一张进去，再半折");
-      return;
-    }
-
-    try {
-      await saveNow();
-      const ops = [];
-      if (isGroup) {
-        ops.push({ op: "fold", nodeIds: children.map((child) => child.id), into: nodeId });
-      } else {
-        let drawerId = drawerGroupIdOf();
-        if (!drawerId) {
-          drawerId = newId();
-          ops.push({ op: "addGroup", id: drawerId, label: DRAFT_DRAWER_LABEL, width: 520, height: 420 });
-        }
-        ops.push({ op: "fold", nodeIds: [nodeId], into: drawerId });
-      }
-      const result = await bridge.applyLayoutOps({
-        canvasPath: docRef.current.canvasPath,
-        expectedMtimeMs: docRef.current.mtimeMs,
-        actor: "human",
-        ops,
-      });
-      if (result && result.saved) {
-        docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
-        setDocInfo(docRef.current);
-        const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
-        applyLoad(fresh, { keepHistory: true });
-        setShowDrawer(true);
-        notify(`已半折收进抽屉：${label}（id 没删）`);
-      } else if (result && result.conflict) {
-        setConflictPath(result.conflictPath || "");
-        setSaveState("conflict");
-      }
-    } catch (err) {
-      notify(`半折失败：${err && err.message ? err.message : err}`);
-    }
-  }
-
-  /** 多选批量半折：一次请求把选中的卡全收进同一个抽屉，不逐张来回刷盘。 */
-  async function foldMany(nodeIds) {
-    const ids = (nodeIds || []).filter((id) => !isLockedId(id));
-    const skipped = (nodeIds || []).length - ids.length;
-    if (!ids.length) {
-      notify(skipped ? `选中的 ${skipped} 张都已锁定：先解锁再半折` : "没有可半折的卡");
-      return;
-    }
-    const targetSet = new Set(ids);
-
-    if (modeRef.current !== "live") {
-      pushHistory();
-      setNodes((prev) => prev.map((item) => (targetSet.has(item.id) ? { ...item, hidden: true } : item)));
-      setMeta((prev) => {
-        const nodesMeta = { ...prev.nodesMeta };
-        for (const id of ids) nodesMeta[id] = { ...(nodesMeta[id] || {}), archiveTier: "half" };
-        return { ...prev, nodesMeta };
-      });
-      setShowDrawer(true);
-      notify(skipped
-        ? `已半折 ${ids.length} 张，跳过 ${skipped} 张锁卡（独立预览不写盘）`
-        : `已半折 ${ids.length} 张：id 一个没删（独立预览不写盘）`);
-      return;
-    }
-
-    try {
-      await saveNow();
-      const ops = [];
-      let drawerId = drawerGroupIdOf();
-      if (!drawerId) {
-        drawerId = newId();
-        ops.push({ op: "addGroup", id: drawerId, label: DRAFT_DRAWER_LABEL, width: 520, height: 420 });
-      }
-      ops.push({ op: "fold", nodeIds: ids, into: drawerId });
-      const result = await bridge.applyLayoutOps({
-        canvasPath: docRef.current.canvasPath,
-        expectedMtimeMs: docRef.current.mtimeMs,
-        actor: "human",
-        ops,
-      });
-      if (result && result.saved) {
-        docRef.current = { ...docRef.current, mtimeMs: Number(result.mtimeMs) || docRef.current.mtimeMs };
-        setDocInfo(docRef.current);
-        const fresh = await bridge.loadCanvas(docRef.current.canvasPath);
-        applyLoad(fresh, { keepHistory: true });
-        setShowDrawer(true);
-        notify(skipped
-          ? `已半折 ${ids.length} 张，跳过 ${skipped} 张锁卡`
-          : `已半折 ${ids.length} 张：id 一个没删`);
-      } else if (result && result.conflict) {
-        setConflictPath(result.conflictPath || "");
-        setSaveState("conflict");
-      }
-    } catch (err) {
-      notify(`批量半折失败：${err && err.message ? err.message : err}`);
     }
   }
 
@@ -2023,7 +1864,25 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
 
   // —— 画布交互 ——
   function onNodesChange(changes) {
-    setNodes((prev) => applyNodeChanges(changes, prev));
+    const group = groupDragRef.current;
+    setNodes((prev) => {
+      const next = applyNodeChanges(changes, prev);
+      if (!group || !group.childIds.size) return next;
+      // 框选时分组与成员会一起被选中，画布引擎已按选中集挪过一次：这里只补没被挪的成员。
+      const moved = new Set(changes.filter((change) => change.type === "position" && change.position).map((change) => change.id));
+      const move = changes.find((change) => change.type === "position" && change.id === group.id && change.position);
+      if (!move) return next;
+      const before = prev.find((item) => item.id === group.id);
+      if (!before) return next;
+      const dx = move.position.x - before.position.x;
+      const dy = move.position.y - before.position.y;
+      if (!dx && !dy) return next;
+      return next.map((item) => (
+        group.childIds.has(item.id) && !moved.has(item.id)
+          ? { ...item, position: { x: item.position.x + dx, y: item.position.y + dy } }
+          : item
+      ));
+    });
     const dirty = changes.some((change) => (
       change.type === "remove"
       || (change.type === "position" && change.dragging === false)
@@ -2090,6 +1949,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       data: clone(node.data || {}),
       meta: {
         role: (metaMap[node.id] || {}).role,
+        title: (metaMap[node.id] || {}).title,
         color: node.data?.color || "",
         heightLocked: (metaMap[node.id] || {}).heightLocked === true,
       },
@@ -2160,6 +2020,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
       const nodesMeta = { ...prev.nodesMeta };
       for (const item of created) {
         nodesMeta[item.id] = { role: item.role, archiveTier: "open", heightLocked: item.heightLocked };
+        // 标题跟着一起复制：粘出来的卡不该把标题丢回正文首行。
+        if (item.meta.title) nodesMeta[item.id].title = item.meta.title;
       }
       return { ...prev, nodesMeta };
     });
@@ -2225,7 +2087,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     if (!q) return [];
     return nodesRef.current
       .filter((node) => {
-        const hay = `${node.data?.text || ""} ${node.data?.label || ""} ${node.data?.file || ""}`;
+        const title = nodeTitleOf(node, (metaRef.current.nodesMeta || {})[node.id]);
+        const hay = `${title} ${node.data?.text || ""} ${node.data?.label || ""} ${node.data?.file || ""}`;
         return hay.toLowerCase().includes(q);
       })
       .map((node) => node.id);
@@ -2501,8 +2364,8 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const canvasObj = {
       nodes: [
         ...anchor.nodes,
-        { id: groupId, type: "group", x: 80, y: 300, width: 440, height: 56, label: "已折起｜暂存" },
-        { id: mediaId, type: "file", x: 110, y: 340, width: 360, height: 220, file: "assets/演示截图.png" },
+        { id: groupId, type: "group", x: 80, y: 300, width: 520, height: 300, label: "导读区｜分组拖动自检" },
+        { id: mediaId, type: "file", x: 110, y: 350, width: 360, height: 220, file: "assets/演示截图.png" },
         {
           id: frontierId,
           type: "text",
@@ -2546,7 +2409,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           y: 600,
           width: 320,
           height: 150,
-          text: "### 早先试过的废路：先上云端同步\n\n- 光是配账号就花了一晚\n- 已半折进抽屉，id 还在",
+          text: "早先试过的废路：先上云端同步\n\n- 光是配账号就花了一晚\n- 半折只记在侧车，卡仍摆在台面上",
         },
       ],
       edges: [
@@ -2559,7 +2422,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const metaObj = createEmptyMeta();
     metaObj.nodesMeta = {
       [anchorId]: { role: "anchor", locked: false, archiveTier: "open" },
-      [groupId]: { archiveTier: "half" },
+      [groupId]: { archiveTier: "open" },
       [mediaId]: { role: "frameless-media", archiveTier: "half", foldedGroupId: groupId },
       [frontierId]: {
         role: "decision",
@@ -2592,7 +2455,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     setMode("standalone");
     setSaveState("standalone");
     requestFit();
-    notify("自检夹具：前沿分支 / 受阻卡 / 半折抽屉都已挂上（独立预览）");
+    notify("自检夹具：前沿分支 / 受阻卡 / 半折记录 / 可拖动分组都已挂上（独立预览）");
   }
 
   // 玄关与书匣只通过这一只接口叫画布干活：加载、独立演示起手、按标本卡开画布、提示。
@@ -2618,7 +2481,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     selectNode,
     decideFrontier,
     rejectBranch,
-    foldNode,
+    updateTitle,
     confirmStale,
     startSpotlight,
     setNodeColor,
@@ -2667,7 +2530,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     const nodesMeta = meta.nodesMeta || {};
     const titleById = new Map(nodes.map((node) => [
       node.id,
-      titleOf(node.data?.text || node.data?.label || node.data?.file || ""),
+      nodeTitleOf(node, nodesMeta[node.id]),
     ]));
     const mapped = nodes.map((node) => {
       let data = { ...node.data, singleSelected };
@@ -2726,49 +2589,13 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
     return { alerts: result.snapshot.alerts, questions: result.questions };
   }, [showDetective, nodes, edges, meta]);
 
-  const drawerItems = useMemo(() => {
-    const nodesMeta = meta.nodesMeta || {};
-    const items = [];
-    for (const node of nodes) {
-      const entry = nodesMeta[node.id] || {};
-      if (entry.archiveTier !== "half") continue;
-      // 折进分组里的卡由分组那一行代表，抽屉不重复列一遍。
-      if (entry.foldedGroupId) continue;
-      if (node.type === "frame") {
-        const count = nodes.filter((other) => (nodesMeta[other.id] || {}).foldedGroupId === node.id).length;
-        const label = node.data?.label || "分组";
-        items.push({
-          id: node.id,
-          kind: "group",
-          label,
-          count,
-          snippet: `组内 ${count} 张`,
-          search: `${label} 分组 ${count}`,
-        });
-      } else {
-        const raw = String(node.data?.text || node.data?.file || "");
-        const title = titleOf(raw) || "草稿";
-        const rest = raw.split("\n").slice(1).join(" ").replace(/\s+/g, " ").trim();
-        items.push({
-          id: node.id,
-          kind: "card",
-          label: title,
-          count: 0,
-          snippet: rest.slice(0, 30),
-          search: `${title} ${raw}`,
-        });
-      }
-    }
-    return items;
-  }, [nodes, meta]);
-
   const canvasName = useMemo(() => baseName(docInfo.canvasPath), [docInfo.canvasPath]);
 
   const anchorQuestion = useMemo(() => {
     const nodesMeta = meta.nodesMeta || {};
     const node = nodes.find((item) => item.type !== "frame" && (nodesMeta[item.id] || {}).role === "anchor");
     if (!node) return "还没有问题锚点：双击空白处先写清这轮要解决什么";
-    return titleOf(node.data?.text || "") || "问题锚点（还没写字）";
+    return nodeTitleOf(node, nodesMeta[node.id]) || "问题锚点（还没写字）";
   }, [nodes, meta]);
 
   const pendingCount = (meta.proposals || []).length;
@@ -2796,6 +2623,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
           onConnect={onConnect}
           onReconnect={onReconnect}
           edgesReconnectable
+          onNodeDragStart={handleNodeDragStart}
           onNodeDragStop={handleNodeDragStop}
           onMove={onMove}
           onInit={() => {
@@ -2937,7 +2765,7 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
               <ul className="canvas-search-hits">
                 {searchMatches.slice(0, 5).map((id) => {
                   const hit = nodes.find((item) => item.id === id);
-                  const label = titleOf(hit?.data?.text || hit?.data?.label || hit?.data?.file || "") || "空白卡";
+                  const label = nodeTitleOf(hit, (meta.nodesMeta || {})[hit?.id]) || "空白卡";
                   return (
                     <li key={id}>
                       <button
@@ -3036,18 +2864,9 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
         />
       ) : null}
 
-      <DraftDrawer
-        open={showDrawer}
-        items={drawerItems}
-        query={drawerQuery}
-        onQuery={setDrawerQuery}
-        onToggle={() => setShowDrawer((open) => !open)}
-        onUnfold={unfold}
-      />
-
       {frontierCount > 3 && !spotlight ? (
         <div className="frontier-hint" role="status">
-          当前待拍板 {frontierCount} 张，先把分支放进左下抽屉
+          当前待拍板 {frontierCount} 张，先收掉不走的岔路
         </div>
       ) : null}
 
@@ -3091,14 +2910,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
             onClick={() => setMultiColorOpen((open) => !open)}
           >
             批量改色
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            title="一次把选中的卡半折收进左下抽屉：只收不删"
-            onClick={() => foldMany(selectedCards.map((node) => node.id))}
-          >
-            批量折进抽屉
           </button>
           <button
             type="button"
@@ -3156,14 +2967,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
               <button
                 type="button"
                 className="ctx-item"
-                onClick={() => { setCtxMenu(null); foldMany(selectedCards.map((node) => node.id)); }}
-              >
-                批量折进抽屉
-                <small>只半折，不删 id，左下抽屉随时拿回</small>
-              </button>
-              <button
-                type="button"
-                className="ctx-item"
                 onClick={() => { setCtxMenu(null); alignSelected("left"); }}
               >
                 左对齐
@@ -3215,14 +3018,6 @@ function Workbench({ bridge, apiRef, mode, setMode, theme, onToggleTheme, onNavi
               >
                 {ctxMenu.locked ? "解锁" : "锁定"}
                 <small>{ctxMenu.locked ? "解锁后 AI 才可以提案改它" : "锁定后 AI 物理改不了这张卡"}</small>
-              </button>
-              <button
-                type="button"
-                className="ctx-item"
-                onClick={() => { const id = ctxMenu.nodeId; setCtxMenu(null); foldNode(id); }}
-              >
-                {ctxMenu.kind === "frame" ? "半折收进抽屉" : "先放一边（折进抽屉）"}
-                <small>只半折，不删 id，左下抽屉随时拿回</small>
               </button>
               <button
                 type="button"
