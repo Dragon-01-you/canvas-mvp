@@ -1,20 +1,24 @@
 # xh-draftboard · 元数据待填清单
 
-> **2026-12-18 更新：授权已申请并返回成功，但旧会话令牌不热替换。**
-> 新会话拿到新令牌后，先跑下面这条，成功就用 API 改，不必人工填：
+> **2026-12-18 结论：重新授权后已在新会话实测，三种写操作仍全部 403。**
+> 新令牌身份是 `Dragon-01-you`（用户身份已确认），但实测：
 >
-> ```bash
-> gh api -X PATCH repos/Dragon-01-you/xh-draftboard -f description="$(sed -n '/^```$/,/^```$/p' docs/METADATA-TODO.md | sed -n '2p')"
-> ```
+> | 操作 | 结果 |
+> |---|---|
+> | `PATCH repos/...`（description） | `403 Resource not accessible by integration` |
+> | `PUT repos/.../topics` | `403 Resource not accessible by integration` |
+> | `PATCH repos/... -f homepage` | `403 Resource not accessible by integration` |
 >
-> 判据：返回里有 `"description"` 即成功；返回 `403 Resource not accessible by integration`
-> 说明新令牌仍无 `administration:write`，此时再交给人工。
+> 说明这个连接器拿到的仍是 App 安装令牌，**权限集合里没有 `Administration: write`**，
+> 重新授权不会改变这一点。**下面的第 1/2/3 节只能人工在网页填，不要再试 API。**
+>
+> 人工入口：<https://github.com/Dragon-01-you/xh-draftboard/settings> → 页面顶部 About 齿轮
 
 ## 背景
 
 `description` / `topics` / `homepage` / 社交预览图都属 GitHub 应用的
-`administration:write` 权限。旧会话令牌是 `ghu_` 前缀的 App 安装令牌，
-实测三种 PATCH 全部 403。
+`administration:write` 权限。连接器给的是 `ghu_` 前缀的 App 安装令牌，
+上面已实测三种 PATCH 全部 403，**换会话重新授权也无效**。
 
 同类项目 `jdevalk/skills`（112★）在它的 github-repo skill 里也写明：
 「these can't be set via files alone, remind the user to update the About section」。
