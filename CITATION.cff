@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+title: "XH-思维稿桌 (xh-draftboard)"
+message: "If you use or reference xh-draftboard in notes, articles, or projects, please cite it using the metadata below."
+type: software
+authors:
+  - alias: "Dragon-01-you"
+    name: "芯火 (Xinhuo)"
+repository-code: "https://github.com/Dragon-01-you/xh-draftboard"
+url: "https://github.com/Dragon-01-you/xh-draftboard#readme"
+license: MIT
+version: "1.2.0"
+date-released: "2026-12-19"
+abstract: "Local-first AI thinking canvas built on standard JSON Canvas 1.0 (Obsidian-compatible), a single-writer local MCP server with three permission modes, pre-write diff approval, freehand annotations, spatial folders, and replaceable knowledge cards."
+keywords:
+  - nodejs
+  - react
+  - react-flow
+  - mcp
+  - model-context-protocol
+  - ai-agents
+  - local-first
+  - knowledge-management
+  - infinite-canvas
+  - whiteboard
+  - obsidian
+  - obsidian-canvas
+  - json-canvas
+  - claude-code
+  - cursor
+  - thinking-canvas
+  - human-in-the-loop
+  - knowledge-cards
+  - canvas-editor
+  - flexoki
